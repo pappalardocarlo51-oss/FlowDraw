@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowDraw</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Global Pinned Top-Right Window Controls (Native Desktop Only) -->
+  <div class="win-controls" aria-label="Controlli finestra">
+    <button type="button" class="win-btn win-btn-min" title="Riduci a icona"><svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <button type="button" class="win-btn win-btn-max" title="Ingrandisci"><svg width="11" height="11" viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    <button type="button" class="win-btn win-btn-close" title="Chiudi"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+  </div>
+  <!-- ===================================================================
+       HOME / STUDIO WORKSPACE
+       =================================================================== -->
+  <div id="home-view" class="home-view hidden">
+    <nav class="home-rail" aria-label="Navigazione principale">
+      <div class="rail-brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <rect x="2" y="3" width="8" height="6" rx="1.8" fill="var(--primary)" />
+          <polygon points="18,4 22,8 18,12 14,8" fill="#0ea5e9" />
+          <rect x="8" y="15" width="8" height="6" rx="3" fill="#10b981" />
+          <path d="M10 6h4M18 12v3a3 3 0 0 1-3 3h-1M6 9v6a3 3 0 0 0 2 2.8" stroke="var(--text-muted)" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+        <span>FlowDraw</span>
+      </div>
+
+      <div class="rail-body">
+        <button type="button" class="rail-create-btn" id="rail-btn-create" title="Crea nuovo flowchart">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>Nuovo flowchart</span>
+        </button>
+
+        <div class="rail-group">
+          <button type="button" class="rail-item active" data-home-tab="projects">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span class="rail-item-label">Home</span>
+            <span class="rail-count" id="rail-count-all">0</span>
+          </button>
+
+          <button type="button" class="rail-item" data-home-tab="favorites">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span class="rail-item-label">Preferiti</span>
+            <span class="rail-count" id="rail-count-fav">0</span>
+          </button>
+
+          <button type="button" class="rail-item" data-home-tab="templates">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span class="rail-item-label">Modelli</span>
+            <span class="rail-count" id="rail-count-tpl">0</span>
+          </button>
+
+          <button type="button" class="rail-item" id="rail-btn-open-file">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span class="rail-item-label">Apri file</span>
+          </button>
+        </div>
+
+        <div class="rail-folders-section">
+          <div class="rail-section-head">
+            <span>Cartelle</span>
+            <button type="button" class="rail-add-folder-btn" id="btn-new-folder" title="Nuova cartella">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+          <div id="rail-folders-list" class="rail-folders-list"></div>
+        </div>
+      </div>
+
+      <div class="rail-footer">
+        <button type="button" class="rail-item" id="rail-btn-theme" title="Cambia tema">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <span class="rail-item-label">Tema</span>
+        </button>
+
+        <button type="button" class="rail-item" id="rail-btn-settings" title="Impostazioni">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="rail-item-label">Opzioni</span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="home-main">
+      <header class="home-topbar">
+        <div class="home-topbar-left">
+          <h1 id="home-view-heading" class="home-view-heading">Home</h1>
+        </div>
+
+        <div class="home-topbar-right">
+          <div class="home-search-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="home-search-input" placeholder="Cerca progetti o modelli..." autocomplete="off" />
+          </div>
+          <button type="button" class="tool-btn" id="btn-back-to-editor" title="Torna al flowchart aperto">
+            Editor →
+          </button>
+        </div>
+      </header>
+
+      <div class="home-content">
+        <!-- Studio Hero: Resume Last Project + 2x2 Quick Actions -->
+        <section id="home-studio-hero" class="home-studio-hero">
+          <div id="home-resume-card" class="resume-card"></div>
+
+          <div class="home-quick-strip">
+            <button type="button" class="quick-tile" id="quick-tile-blank">
+              <span class="quick-tile-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+              <span class="quick-tile-text"><strong>Nuovo vuoto</strong><small>Foglio pulito</small></span>
+            </button>
+
+            <button type="button" class="quick-tile" id="quick-tile-notebook">
+              <span class="quick-tile-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="7" ry="3"/><rect x="5" y="13" width="14" height="6" rx="1"/><line x1="12" y1="9" x2="12" y2="13"/></svg></span>
+              <span class="quick-tile-text"><strong>Inizio e Tabella</strong><small>Ovale e variabili</small></span>
+            </button>
+
+            <button type="button" class="quick-tile" id="quick-tile-join">
+              <span class="quick-tile-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+              <span class="quick-tile-text"><strong>Unisciti dal vivo</strong><small>Con codice stanza</small></span>
+            </button>
+
+            <button type="button" class="quick-tile" id="quick-tile-code">
+              <span class="quick-tile-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+              <span class="quick-tile-text"><strong>Da codice</strong><small>Importa C o Python</small></span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Projects Section with Sort & Grid/List Switch -->
+        <section id="home-projects-section" class="home-section">
+          <div class="home-section-head">
+            <div class="home-section-title-group">
+              <h2 id="home-projects-heading">Aperti di recente</h2>
+              <span id="home-projects-count" class="home-section-meta"></span>
+            </div>
+            <div class="home-section-controls">
+              <select id="home-sort-select" class="home-sort-select" aria-label="Ordina progetti">
+                <option value="recent">Più recenti</option>
+                <option value="name">Nome A–Z</option>
+                <option value="blocks">Più blocchi</option>
+              </select>
+              <div class="home-view-switch" role="group" aria-label="Vista">
+                <button type="button" class="home-view-btn active" data-view-mode="grid" title="Vista griglia">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+                </button>
+                <button type="button" class="home-view-btn" data-view-mode="list" title="Vista lista">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="home-projects-grid" class="home-grid"></div>
+        </section>
+
+        <!-- Ready-to-use Templates Section (visible on Home & Templates tab) -->
+        <section id="home-templates-section" class="home-section">
+          <div class="home-section-head">
+            <div class="home-section-title-group">
+              <h2 id="home-templates-heading">Modelli pronti</h2>
+            </div>
+            <button type="button" class="home-link-btn" id="btn-see-all-templates">Vedi tutti →</button>
+          </div>
+          <div id="home-templates-grid" class="home-grid"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ===================================================================
+       MAIN EDITOR VIEW
+       =================================================================== -->
+  <div id="editor-view" class="app-shell">
+    <!-- Top Header / Toolbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="tool-btn home-btn" id="btn-go-home" title="Torna alla Home progetti">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>Home</span>
+        </button>
+        <div class="divider-v"></div>
+        <input
+          type="text"
+          id="doc-title"
+          class="doc-title-input"
+          value="Nuovo Flowchart"
+          aria-label="Nome del flowchart"
+          title="Clicca per rinominare il flowchart"
+        />
+      </div>
+
+      <div class="topbar-center">
+        <button class="tool-btn" id="btn-new" title="Nuovo">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>Nuovo</span>
+        </button>
+
+        <button class="tool-btn" id="btn-open" title="Apri">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>Apri</span>
+        </button>
+
+        <button class="tool-btn primary" id="btn-save" title="Salva">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>Salva</span>
+        </button>
+
+        <button class="tool-btn" id="btn-import-code" title="Da codice">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="9 10 7 12 9 14"/><polyline points="15 10 17 12 15 14"/><line x1="13" y1="9" x2="11" y2="15"/></svg>
+          <span>Da codice</span>
+        </button>
+
+        <div class="divider-v"></div>
+
+        <button class="tool-btn icon-only" id="btn-undo" title="Annulla" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        </button>
+        <button class="tool-btn icon-only" id="btn-redo" title="Ripeti" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+
+        <div class="divider-v"></div>
+
+        <button class="tool-btn active" id="btn-snap" title="Aggancia alla griglia">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>Griglia</span>
+        </button>
+
+        <button class="tool-btn" id="btn-auto-layout" title="Riordina">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="4" rx="1"/><rect x="3" y="17" width="6" height="4" rx="1"/><rect x="15" y="17" width="6" height="4" rx="1"/><path d="M12 7v4m0 0H6v6m6-6h6v6"/></svg>
+          <span>Riordina</span>
+        </button>
+
+        <div class="topbar-select-wrap" title="Punte frecce">
+          <label for="select-arrow-mode">Punte:</label>
+          <select id="select-arrow-mode" class="topbar-select">
+            <option value="auto" selected>Automatiche</option>
+            <option value="all">Tutte</option>
+            <option value="none">Nessuna</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span id="readonly-pill" class="readonly-pill hidden">Solo lettura</span>
+        <div id="presence-avatars" class="presence-avatars"></div>
+        <div class="collab-anchor">
+          <button class="tool-btn collab-btn" id="btn-collab" title="Collabora">
+            <i class="collab-dot-indicator"></i>
+            <span class="collab-label">Collabora</span>
+          </button>
+          <div id="collab-popover" class="collab-popover hidden" role="dialog" aria-label="Collabora"></div>
+        </div>
+
+        <button class="tool-btn" id="btn-present" title="Modalità Presentazione (F11)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polygon points="10 7 15 10 10 13 10 7" fill="currentColor" stroke="none"/></svg>
+          <span>Presenta</span>
+        </button>
+
+        <button class="tool-btn success" id="btn-simulate" title="Esegui">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span>Esegui</span>
+        </button>
+
+        <button class="tool-btn" id="btn-codegen" title="Codice">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Codice</span>
+        </button>
+
+        <button class="tool-btn" id="btn-notes-topbar" title="Note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Note</span>
+        </button>
+
+        <div class="dropdown">
+          <button class="tool-btn" id="btn-export-menu" title="Esporta">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Esporta</span>
+          </button>
+          <div class="dropdown-menu" id="export-menu">
+            <button id="btn-export-png">Esporta PNG</button>
+            <button id="btn-export-svg">Esporta SVG</button>
+            <button id="btn-export-mermaid">Esporta Mermaid</button>
+            <button id="btn-share-quick">Link / QR Code</button>
+            <button id="btn-print-diagram">Stampa / PDF</button>
+          </div>
+        </div>
+
+        <button class="tool-btn icon-only" id="btn-cmd-palette" title="Comandi">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+
+        <button class="tool-btn icon-only" id="btn-settings" title="Impostazioni">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Palette -->
+      <aside class="sidebar-left">
+        <div class="sidebar-header">
+          <h2>Blocchi</h2>
+        </div>
+
+        <div class="shape-grid" id="shape-palette">
+          <div class="shape-item" draggable="true" data-shape="oval" title="Inizio / Fine">
+            <svg viewBox="0 0 64 42"><ellipse cx="32" cy="21" rx="26" ry="14" fill="#f0f9ff" stroke="#0284c7" stroke-width="2.5"/></svg>
+            <span>Inizio / Fine</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="rect" title="Processo">
+            <svg viewBox="0 0 64 42"><rect x="6" y="7" width="52" height="28" rx="2" fill="#eef2ff" stroke="#4f46e5" stroke-width="2.5"/></svg>
+            <span>Processo</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="input" title="Input / Output">
+            <svg viewBox="0 0 64 42">
+              <polygon points="15,7 58,7 49,35 6,35" fill="#fdf2f8" stroke="#db2777" stroke-width="2.5"/>
+              <text x="53" y="15" font-size="13" font-weight="700" fill="#db2777">'</text>
+              <text x="45" y="15" font-size="13" font-weight="700" fill="#16a34a">°</text>
+            </svg>
+            <span>Input / Output</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="diamond" title="Condizione">
+            <svg viewBox="0 0 64 42"><polygon points="32,4 58,21 32,38 6,21" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/></svg>
+            <span>Condizione</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="for" title="Ciclo For">
+            <svg viewBox="0 0 64 42"><polygon points="6,7 46,7 58,21 46,35 6,35" fill="#ecfeff" stroke="#0891b2" stroke-width="2.5"/></svg>
+            <span>Ciclo For</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="connector" title="Connettore">
+            <svg viewBox="0 0 64 42">
+              <circle cx="32" cy="21" r="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.5"/>
+              <text x="32" y="25" text-anchor="middle" font-size="13" font-weight="700" fill="#7c3aed">1</text>
+            </svg>
+            <span>Connettore</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="vartable" title="Tabella Variabili">
+            <svg viewBox="0 0 64 42">
+              <rect x="6" y="6" width="52" height="30" rx="2" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+              <line x1="6" y1="15" x2="58" y2="15" stroke="#475569" stroke-width="1.5"/>
+              <line x1="22" y1="6" x2="22" y2="36" stroke="#94a3b8" stroke-width="1.2"/>
+              <line x1="36" y1="6" x2="36" y2="36" stroke="#94a3b8" stroke-width="1.2"/>
+              <line x1="47" y1="6" x2="47" y2="36" stroke="#94a3b8" stroke-width="1.2"/>
+            </svg>
+            <span>Variabili</span>
+          </div>
+
+          <div class="shape-item" draggable="true" data-shape="note" title="Nota">
+            <svg viewBox="0 0 64 42">
+              <rect x="8" y="7" width="48" height="28" rx="3" fill="#fefce8" stroke="#ca8a04" stroke-width="2" stroke-dasharray="4 3"/>
+              <text x="32" y="25" text-anchor="middle" font-size="11" font-weight="600" fill="#854d0e">Nota</text>
+            </svg>
+            <span>Nota</span>
+          </div>
+        </div>
+
+        <details class="other-shapes-details">
+          <summary>Altre figure</summary>
+          <div class="shape-grid">
+            <div class="shape-item" draggable="true" data-shape="prompt" title="Testo libero">
+              <svg viewBox="0 0 64 42">
+                <line x1="10" y1="13" x2="54" y2="13" stroke="#334155" stroke-width="2.2" stroke-linecap="round"/>
+                <line x1="10" y1="21" x2="48" y2="21" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+                <line x1="10" y1="29" x2="40" y2="29" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <span>Testo libero</span>
+            </div>
+            <div class="shape-item" draggable="true" data-shape="rounded" title="Arrotondato">
+              <svg viewBox="0 0 64 42"><rect x="6" y="7" width="52" height="28" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2.5"/></svg>
+              <span>Arrotondato</span>
+            </div>
+            <div class="shape-item" draggable="true" data-shape="hexagon" title="Esagono">
+              <svg viewBox="0 0 64 42"><polygon points="16,6 48,6 58,21 48,36 16,36 6,21" fill="#ecfeff" stroke="#0891b2" stroke-width="2.5"/></svg>
+              <span>Esagono</span>
+            </div>
+            <div class="shape-item" draggable="true" data-shape="circle" title="Cerchio">
+              <svg viewBox="0 0 64 42"><circle cx="32" cy="21" r="15" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.5"/></svg>
+              <span>Cerchio</span>
+            </div>
+            <div class="shape-item" draggable="true" data-shape="triangle" title="Triangolo">
+              <svg viewBox="0 0 64 42"><polygon points="32,5 57,36 7,36" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/></svg>
+              <span>Triangolo</span>
+            </div>
+            <div class="shape-item" draggable="true" data-shape="cylinder" title="Cilindro">
+              <svg viewBox="0 0 64 42">
+                <path d="M12,11 C12,6 52,6 52,11 L52,31 C52,36 12,36 12,31 Z" fill="#f1f5f9" stroke="#475569" stroke-width="2.5"/>
+                <ellipse cx="32" cy="11" rx="20" ry="4.5" fill="#e2e8f0" stroke="#475569" stroke-width="2"/>
+              </svg>
+              <span>Cilindro</span>
+            </div>
+          </div>
+        </details>
+
+        <div class="sidebar-quick-actions">
+          <button type="button" class="sidebar-action-btn" id="sidebar-btn-grid">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+            <span>Sfondo foglio</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Canvas Area -->
+      <main class="canvas-wrapper" id="canvas-wrapper">
+        <!-- Collapsible Problem Statement Compartment -->
+        <section id="traccia-compartment" class="traccia-compartment mode-top collapsed">
+          <div class="traccia-bar">
+            <button type="button" id="btn-toggle-traccia" class="traccia-toggle-btn">
+              <span class="traccia-chevron">▸</span>
+              <span id="traccia-title-text">Descrizione / Traccia</span>
+            </button>
+          </div>
+          <div class="traccia-body">
+            <textarea id="traccia-textarea" rows="3" placeholder="Scrivi qui la descrizione o la traccia dell'algoritmo..."></textarea>
+          </div>
+        </section>
+
+        <!-- Empty Canvas Quick-Start Overlay -->
+        <div id="empty-state" class="empty-state hidden">
+          <div class="empty-state-card">
+            <h3>Nuovo diagramma</h3>
+            <div class="empty-state-actions">
+              <button type="button" class="tool-btn primary" id="btn-quick-start-inizio">Inizia</button>
+              <button type="button" class="tool-btn" id="btn-quick-import-code">Da codice</button>
+              <button type="button" class="tool-btn" id="btn-quick-open-home">Modelli</button>
+            </div>
+          </div>
+        </div>
+
+        <svg id="canvas-svg" class="canvas-svg" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <circle class="grid-dot" cx="2" cy="2" r="1.2" fill="#cbd5e1" />
+            </pattern>
+            <pattern id="square-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path class="grid-square-line" d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="1" />
+            </pattern>
+            <marker id="arrowhead-default" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#475569" />
+            </marker>
+            <marker id="arrowhead-selected" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#4f46e5" />
+            </marker>
+          </defs>
+          <rect id="grid-bg" width="100%" height="100%" fill="url(#dot-grid)" />
+          <g id="viewport">
+            <g id="edges-layer"></g>
+            <g id="nodes-layer"></g>
+            <g id="overlay-layer"></g>
+          </g>
+        </svg>
+
+        <!-- Live Collaboration Overlays (GPU-composited, 0 SVG re-renders) -->
+        <div id="remote-selections-layer" class="remote-selections-layer"></div>
+        <div id="cursors-layer" class="cursors-layer"></div>
+
+        <!-- Inline text editor overlay -->
+        <textarea id="inline-editor" class="inline-editor hidden" spellcheck="false"></textarea>
+
+        <!-- Clean Pen-and-Paper Port Quick Menu -->
+        <div id="port-quick-menu" class="port-quick-menu hidden" role="menu">
+          <div class="pqm-title">Collega nuovo blocco</div>
+          <button data-action="rect" role="menuitem"><span>Processo</span><kbd>P</kbd></button>
+          <button data-action="input" role="menuitem"><span>Input '</span><kbd>I</kbd></button>
+          <button data-action="output" role="menuitem"><span>Output °</span><kbd>O</kbd></button>
+          <button data-action="diamond" role="menuitem"><span>Condizione</span><kbd>R</kbd></button>
+          <button data-action="for" role="menuitem"><span>Ciclo FOR</span><kbd>F</kbd></button>
+          <button data-action="connector" role="menuitem"><span>Connettore</span><kbd>C</kbd></button>
+          <button data-action="end" role="menuitem"><span>Fine</span><kbd>X</kbd></button>
+        </div>
+
+        <!-- Right-Click Context Menu -->
+        <div id="context-menu" class="context-menu hidden" role="menu"></div>
+
+        <!-- Floating Live Simulator / Debugger Panel -->
+        <section id="sim-panel" class="sim-panel hidden" aria-label="Simulatore e Debugger">
+          <div class="sim-header">
+            <div class="sim-header-left">
+              <span class="sim-title">Simulatore &amp; Debugger</span>
+              <span id="sim-status-badge" class="sim-badge ready">Pronto</span>
+              <span id="sim-steps-label" class="sim-steps">0 passi</span>
+            </div>
+            <button type="button" id="btn-close-sim" class="modal-close" aria-label="Chiudi">&times;</button>
+          </div>
+
+          <div class="sim-controls">
+            <button type="button" class="tool-btn primary" id="sim-btn-play" title="Esegui (F5)">▶ Esegui</button>
+            <button type="button" class="tool-btn" id="sim-btn-pause" title="Pausa" disabled>⏸ Pausa</button>
+            <button type="button" class="tool-btn" id="sim-btn-step" title="Passo (F10)">⏭ Passo</button>
+            <button type="button" class="tool-btn" id="sim-btn-reset" title="Riavvia">↺ Reset</button>
+            <label class="sim-speed-wrap" title="Velocità">
+              <span>Velocità</span>
+              <input type="range" id="sim-speed" min="1" max="10" value="6" />
+            </label>
+          </div>
+
+          <div id="sim-error-bar" class="sim-error-bar hidden"></div>
+
+          <form id="sim-input-bar" class="sim-input-bar hidden">
+            <label id="sim-input-label" for="sim-input-field">Inserisci valore:</label>
+            <input type="text" id="sim-input-field" autocomplete="off" placeholder="Scrivi e premi Invio..." />
+            <button type="submit" class="tool-btn primary">Invia</button>
+          </form>
+
+          <div class="sim-body">
+            <div class="sim-col sim-console-col">
+              <div class="sim-col-title">Console</div>
+              <div id="sim-console" class="sim-console"></div>
+            </div>
+            <div class="sim-col sim-watch-col">
+              <div class="sim-col-title">Variabili</div>
+              <div id="sim-watch" class="sim-watch"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Photomath-Style Presentation / Study HUD Overlay -->
+        <div id="present-hud" class="present-hud hidden" aria-label="Presentazione">
+          <div class="present-top-bar">
+            <div class="present-title-pill">
+              <span id="present-doc-title">FlowDraw</span>
+              <span class="present-step-counter" id="present-step-counter">Passo 1 / 1</span>
+            </div>
+            <div class="present-top-actions">
+              <div class="present-speed-group" id="present-speed-group" role="group" aria-label="Velocità animazione">
+                <button type="button" class="present-speed-btn" data-speed="slow" title="Animazione lenta">0.5x</button>
+                <button type="button" class="present-speed-btn active" data-speed="normal" title="Animazione normale">1x</button>
+                <button type="button" class="present-speed-btn" data-speed="fast" title="Animazione veloce">1.5x</button>
+              </div>
+              <button type="button" class="present-icon-btn" id="present-btn-vars" title="Mostra / Nascondi Variabili">Variabili</button>
+              <button type="button" class="present-icon-btn" id="present-btn-fit" title="Vista completa">Tutto</button>
+              <button type="button" class="present-icon-btn danger" id="present-btn-exit" title="Esci (Esc)">Esci</button>
+            </div>
+          </div>
+
+          <div id="present-vars-drawer" class="present-vars-drawer hidden">
+            <div id="present-vars-head" class="present-vars-head" title="Trascina per spostare">
+              <span>Variabili</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/></svg>
+            </div>
+            <div id="present-vars-list" class="present-vars-list"></div>
+          </div>
+
+          <div class="present-card-wrap">
+            <div id="present-step-card" class="present-step-card">
+              <div class="present-card-top">
+                <span id="present-step-badge" class="present-step-badge">Inizio</span>
+                <span id="present-step-expr" class="present-step-expr"></span>
+              </div>
+              <div id="present-step-desc" class="present-step-desc"></div>
+              <form id="present-input-form" class="present-input-form hidden">
+                <label id="present-input-label" for="present-input-field">Inserisci valore:</label>
+                <input type="text" id="present-input-field" autocomplete="off" placeholder="Valore..." />
+                <button type="submit" class="tool-btn primary">Continua</button>
+              </form>
+              <div class="present-controls">
+                <button type="button" class="present-nav-btn" id="present-btn-prev" title="Passo precedente (←)">← Indietro</button>
+                <button type="button" class="present-nav-btn" id="present-btn-play" title="Riproduzione automatica (Spazio)">▶ Auto</button>
+                <button type="button" class="present-nav-btn primary" id="present-btn-next" title="Passo successivo (→)">Avanti →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Bottom-Left Controls -->
+        <div class="bottom-left-bar">
+          <div class="zoom-controls">
+            <button id="btn-zoom-out" title="Riduci zoom">−</button>
+            <span id="zoom-label">100%</span>
+            <button id="btn-zoom-in" title="Aumenta zoom">+</button>
+            <button id="btn-zoom-fit" title="Adatta (Ctrl+0)">Adatta</button>
+            <button id="btn-toggle-minimap" title="Mappa">Mappa</button>
+          </div>
+
+          <button type="button" id="status-validation-pill" class="status-pill" title="Controllo errori">
+            <span id="status-counts">0 blocchi</span>
+            <span class="status-sep">·</span>
+            <span id="status-valid-text">Vuoto</span>
+          </button>
+        </div>
+
+        <!-- Interactive Minimap -->
+        <div id="minimap-box" class="minimap-box" title="Clicca o trascina per navigare">
+          <svg id="minimap-svg" class="minimap-svg" viewBox="0 0 180 120"></svg>
+        </div>
+
+        <!-- Floating Notes Button -->
+        <button id="btn-notes-floating" class="floating-notes-btn hidden" title="Apri note">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Note</span>
+        </button>
+      </main>
+
+      <!-- Live Synced Code Split-Pane (Auto & Practice Modes) -->
+      <aside id="code-pane" class="code-pane hidden" aria-label="Codice">
+        <div class="code-pane-header">
+          <div class="code-mode-switch" id="code-mode-switch">
+            <button type="button" class="code-mode-btn active" data-mode="auto">Automatico</button>
+            <button type="button" class="code-mode-btn" data-mode="practice">Scrivi tu</button>
+          </div>
+          <div class="code-pane-actions">
+            <button type="button" class="tool-btn icon-only" id="btn-copy-code" title="Copia codice">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <button type="button" class="tool-btn icon-only" id="btn-download-code" title="Scarica file">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+            <button type="button" class="modal-close" id="btn-close-code-pane" aria-label="Chiudi">&times;</button>
+          </div>
+        </div>
+
+        <div class="code-pane-subbar" id="code-pane-subbar">
+          <div class="code-pane-tabs" id="code-pane-tabs">
+            <button type="button" class="code-tab active" data-lang="c">C</button>
+            <button type="button" class="code-tab" data-lang="python">Python</button>
+            <button type="button" class="code-tab auto-only-tab" data-lang="pseudocode">Pseudo</button>
+            <button type="button" class="code-tab auto-only-tab" data-lang="javascript">JS</button>
+          </div>
+          <div class="code-practice-actions hidden" id="code-practice-actions">
+            <button type="button" class="tool-btn icon-only" id="btn-reset-skeleton" title="Ripristina scheletro">↺</button>
+            <button type="button" class="tool-btn primary" id="btn-check-code">Controlla</button>
+          </div>
+        </div>
+
+        <!-- Per-Project First-Time Mode Chooser -->
+        <div id="code-mode-chooser" class="code-mode-chooser hidden">
+          <button type="button" class="code-choice-card" id="btn-choose-code-auto">
+            <strong>Genera codice</strong>
+          </button>
+          <button type="button" class="code-choice-card" id="btn-choose-code-practice">
+            <strong>Scrivi tu</strong>
+          </button>
+        </div>
+
+        <!-- Auto Generated Code View -->
+        <div id="code-auto-view" class="code-auto-view">
+          <div id="code-pane-error" class="codegen-error hidden"></div>
+          <div id="code-pane-lines" class="code-pane-lines"></div>
+        </div>
+
+        <!-- Practice Editor + Dev-C++ Diagnostics View -->
+        <div id="code-practice-view" class="code-practice-view hidden">
+          <div class="code-editor-wrap">
+            <div id="code-practice-gutter" class="code-practice-gutter" aria-hidden="true">1</div>
+            <textarea id="code-practice-editor" class="code-practice-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          </div>
+          <div id="code-check-output" class="code-check-output hidden"></div>
+        </div>
+      </aside>
+
+      <!-- Right Inspector Panel -->
+      <aside class="sidebar-right" id="inspector">
+        <div class="sidebar-header">
+          <h2 id="inspector-title">Proprietà</h2>
+        </div>
+
+        <div id="inspector-empty" class="inspector-empty">
+          <p>Seleziona un blocco.</p>
+        </div>
+
+        <!-- Multi-Selection Inspector -->
+        <div id="inspector-multi" class="inspector-section hidden">
+          <p id="multi-count" class="small-muted"></p>
+          <div class="field">
+            <label>Allinea selezione</label>
+            <div class="align-grid">
+              <button class="action-btn" data-align="left" title="Allinea a sinistra">Sinistra</button>
+              <button class="action-btn" data-align="center-x" title="Centra orizzontalmente">Centra X</button>
+              <button class="action-btn" data-align="right" title="Allinea a destra">Destra</button>
+              <button class="action-btn" data-align="top" title="Allinea in alto">Alto</button>
+              <button class="action-btn" data-align="center-y" title="Centra verticalmente">Centra Y</button>
+              <button class="action-btn" data-align="dist-v" title="Distribuisci verticalmente">Distr. V</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Applica colore</label>
+            <div class="swatch-row" id="multi-color-swatches">
+              <button class="swatch" data-fill="#ffffff" data-stroke="#334155" style="background:#ffffff;border-color:#334155" title="Bianco"></button>
+              <button class="swatch" data-fill="#eef2ff" data-stroke="#4f46e5" style="background:#eef2ff;border-color:#4f46e5" title="Indaco"></button>
+              <button class="swatch" data-fill="#ecfdf5" data-stroke="#10b981" style="background:#ecfdf5;border-color:#10b981" title="Verde"></button>
+              <button class="swatch" data-fill="#fffbeb" data-stroke="#d97706" style="background:#fffbeb;border-color:#d97706" title="Ambra"></button>
+              <button class="swatch" data-fill="#fef2f2" data-stroke="#dc2626" style="background:#fef2f2;border-color:#dc2626" title="Rosso"></button>
+              <button class="swatch" data-fill="#fdf2f8" data-stroke="#db2777" style="background:#fdf2f8;border-color:#db2777" title="Rosa"></button>
+              <button class="swatch" data-fill="#f0f9ff" data-stroke="#0284c7" style="background:#f0f9ff;border-color:#0284c7" title="Azzurro"></button>
+              <button class="swatch" data-fill="#f5f3ff" data-stroke="#7c3aed" style="background:#f5f3ff;border-color:#7c3aed" title="Viola"></button>
+            </div>
+          </div>
+          <div class="inspector-actions">
+            <button class="action-btn" id="btn-multi-duplicate">Duplica</button>
+            <button class="action-btn danger" id="btn-multi-delete">Elimina</button>
+          </div>
+        </div>
+
+        <!-- Node Inspector -->
+        <div id="inspector-node" class="inspector-section hidden">
+          <!-- Instant Input/Output Segmented Switch -->
+          <div class="field hidden" id="field-io-switch">
+            <label>Tipo I/O</label>
+            <div class="io-segmented">
+              <button type="button" class="io-seg-btn" data-io-mode="input">Input '</button>
+              <button type="button" class="io-seg-btn" data-io-mode="output">Output °</button>
+            </div>
+          </div>
+
+          <div class="field" id="field-node-type">
+            <label for="prop-type">Tipo blocco</label>
+            <select id="prop-type">
+              <option value="oval">Inizio / Fine</option>
+              <option value="rect">Processo</option>
+              <option value="input">Input</option>
+              <option value="output">Output</option>
+              <option value="diamond">Condizione</option>
+              <option value="for">Ciclo For</option>
+              <option value="connector">Connettore</option>
+              <option value="prompt">Testo libero</option>
+              <option value="note">Nota</option>
+              <option value="rounded">Arrotondato</option>
+              <option value="hexagon">Esagono</option>
+              <option value="circle">Cerchio</option>
+              <option value="triangle">Triangolo</option>
+              <option value="cylinder">Cilindro</option>
+            </select>
+          </div>
+
+          <div class="field hidden" id="field-diamond-swap">
+            <button class="action-btn" id="btn-swap-vf" title="Scambia V / F">Scambia V / F</button>
+          </div>
+
+          <div class="field" id="field-prop-text">
+            <label for="prop-text">Testo interno</label>
+            <textarea id="prop-text" rows="3" placeholder="Scrivi qui il testo..."></textarea>
+          </div>
+
+          <div class="field-row" id="field-node-colors">
+            <div class="field" id="field-prop-fill">
+              <label for="prop-fill">Sfondo</label>
+              <input type="color" id="prop-fill" value="#eef2ff" />
+            </div>
+            <div class="field" id="field-prop-stroke">
+              <label for="prop-stroke">Bordo</label>
+              <input type="color" id="prop-stroke" value="#4f46e5" />
+            </div>
+            <div class="field" id="field-prop-text-color">
+              <label for="prop-text-color">Testo</label>
+              <input type="color" id="prop-text-color" value="#1e293b" />
+            </div>
+          </div>
+
+          <div class="field" id="field-color-swatches">
+            <label>Colori rapidi</label>
+            <div class="swatch-row" id="color-swatches">
+              <button class="swatch" data-fill="#ffffff" data-stroke="#334155" style="background:#ffffff;border-color:#334155" title="Bianco"></button>
+              <button class="swatch" data-fill="#eef2ff" data-stroke="#4f46e5" style="background:#eef2ff;border-color:#4f46e5" title="Indaco"></button>
+              <button class="swatch" data-fill="#ecfdf5" data-stroke="#10b981" style="background:#ecfdf5;border-color:#10b981" title="Verde"></button>
+              <button class="swatch" data-fill="#fffbeb" data-stroke="#d97706" style="background:#fffbeb;border-color:#d97706" title="Ambra"></button>
+              <button class="swatch" data-fill="#fef2f2" data-stroke="#dc2626" style="background:#fef2f2;border-color:#dc2626" title="Rosso"></button>
+              <button class="swatch" data-fill="#fdf2f8" data-stroke="#db2777" style="background:#fdf2f8;border-color:#db2777" title="Rosa"></button>
+              <button class="swatch" data-fill="#f0f9ff" data-stroke="#0284c7" style="background:#f0f9ff;border-color:#0284c7" title="Azzurro"></button>
+              <button class="swatch" data-fill="#f5f3ff" data-stroke="#7c3aed" style="background:#f5f3ff;border-color:#7c3aed" title="Viola"></button>
+            </div>
+          </div>
+
+          <div class="field-row" id="field-node-typography">
+            <div class="field" id="field-prop-font-size">
+              <label for="prop-font-size">Testo (px)</label>
+              <input type="number" id="prop-font-size" min="10" max="36" step="1" value="14" />
+            </div>
+            <div class="field" id="field-prop-stroke-width">
+              <label for="prop-stroke-width">Bordo (px)</label>
+              <input type="number" id="prop-stroke-width" min="1" max="8" step="0.5" value="2" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="prop-width">Larghezza</label>
+              <input type="number" id="prop-width" min="50" max="800" step="10" value="160" />
+            </div>
+            <div class="field" id="field-prop-height">
+              <label for="prop-height">Altezza</label>
+              <input type="number" id="prop-height" min="40" max="600" step="10" value="80" />
+            </div>
+          </div>
+
+          <div class="inspector-actions">
+            <button class="action-btn" id="btn-duplicate-node">Duplica</button>
+            <button class="action-btn danger" id="btn-delete-node">Elimina</button>
+          </div>
+        </div>
+
+        <!-- Edge Inspector -->
+        <div id="inspector-edge" class="inspector-section hidden">
+          <div class="field">
+            <label for="edge-label">Etichetta freccia</label>
+            <input type="text" id="edge-label" placeholder="Es. V, F, Sì, No..." />
+          </div>
+
+          <div class="field">
+            <label for="edge-style">Stile linea</label>
+            <select id="edge-style">
+              <option value="orthogonal">Angoli retti</option>
+              <option value="curved">Curva morbida</option>
+              <option value="straight">Linea dritta</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="edge-arrow">Punta freccia</label>
+            <select id="edge-arrow">
+              <option value="inherit">Auto</option>
+              <option value="show">Mostra</option>
+              <option value="hide">Nascondi</option>
+            </select>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="edge-color">Colore</label>
+              <input type="color" id="edge-color" value="#475569" />
+            </div>
+            <div class="field">
+              <label for="edge-dashed">Tratteggio</label>
+              <select id="edge-dashed">
+                <option value="solid">Continua</option>
+                <option value="dashed">Tratteggiata</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="inspector-actions">
+            <button class="action-btn" id="btn-reverse-edge" title="Inverti verso">Inverti</button>
+            <button class="action-btn" id="btn-reset-edge-route" title="Ripristina percorso">Automatico</button>
+          </div>
+
+          <div class="inspector-actions">
+            <button class="action-btn danger" id="btn-delete-edge">Elimina freccia</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Hidden file input (.flowdraw & .json) -->
+  <input type="file" id="file-input" accept=".flowdraw,.json,.flowchart,application/json" class="hidden" />
+
+  <!-- Reverse Import Modal: C / Python Code -> Flowchart (Idea 3!) -->
+  <div id="import-code-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-code-title">
+    <div class="modal-card codegen-modal-card">
+      <div class="modal-header">
+        <h3 id="import-code-title">Importa codice</h3>
+        <button class="modal-close" id="btn-close-import-code" aria-label="Chiudi">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="codegen-toolbar">
+          <div class="topbar-select-wrap">
+            <label for="import-code-lang">Linguaggio:</label>
+            <select id="import-code-lang" class="topbar-select">
+              <option value="auto" selected>Automatico</option>
+              <option value="c">C</option>
+              <option value="python">Python</option>
+            </select>
+          </div>
+          <div class="codegen-actions">
+            <button type="button" class="tool-btn" id="btn-sample-c">Esempio C</button>
+            <button type="button" class="tool-btn" id="btn-sample-py">Esempio Python</button>
+          </div>
+        </div>
+        <div id="import-code-error" class="codegen-error hidden"></div>
+        <textarea id="import-code-input" class="import-code-textarea" rows="12" spellcheck="false" placeholder="Incolla qui il codice C o Python..."></textarea>
+        <div class="import-code-footer">
+          <button type="button" class="tool-btn primary" id="btn-run-import-code">Converti</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mermaid Export Modal -->
+  <div id="mermaid-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mermaid-title">
+    <div class="modal-card codegen-modal-card">
+      <div class="modal-header">
+        <h3 id="mermaid-title">Esporta Mermaid</h3>
+        <button class="modal-close" id="btn-close-mermaid" aria-label="Chiudi">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="codegen-toolbar">
+          <div class="codegen-actions">
+            <button class="tool-btn" id="btn-copy-mermaid">Copia</button>
+            <button class="tool-btn primary" id="btn-download-mermaid">Scarica .mmd</button>
+          </div>
+        </div>
+        <pre class="codegen-pre"><code id="mermaid-output"></code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal -->
+  <div id="cmd-palette-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Comandi">
+    <div class="modal-card cmd-palette-card">
+      <div class="cmd-search-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="cmd-palette-input" placeholder="Cerca un comando..." autocomplete="off" />
+      </div>
+      <div id="cmd-palette-list" class="cmd-palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Master-Detail Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card settings-modal-card">
+      <div class="modal-header settings-modal-header">
+        <h3 id="settings-modal-title">Impostazioni</h3>
+        <input type="search" id="settings-search" class="settings-search-input" placeholder="Cerca un'impostazione..." />
+        <button class="modal-close" id="btn-close-settings" aria-label="Chiudi">&times;</button>
+      </div>
+      <div class="settings-master-detail">
+        <nav id="settings-nav" class="settings-nav" aria-label="Categorie impostazioni"></nav>
+        <div id="settings-pane" class="settings-pane"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notes Binder Modal -->
+  <div id="notes-binder-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notes-binder-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="notes-binder-title">Raccoglitore di Note</h3>
+        <button class="modal-close" id="btn-close-notes-binder" aria-label="Chiudi">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="notes-binder-toolbar">
+          <button class="tool-btn" id="btn-toggle-hide-notes">Nascondi note sul foglio</button>
+          <button class="tool-btn primary" id="btn-add-note-binder">+ Nuova nota</button>
+        </div>
+        <div id="notes-binder-list" class="notes-binder-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Link & QR Modal -->
+  <div id="share-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="share-modal-title">Link e QR</h3>
+        <button class="modal-close" id="btn-close-share" aria-label="Chiudi">&times;</button>
+      </div>
+      <div class="modal-body share-modal-body">
+        <div class="share-link-row">
+          <input type="text" id="share-link-input" readonly />
+          <button class="tool-btn primary" id="btn-copy-share-link">Copia link</button>
+        </div>
+        <div id="share-qr-box" class="share-qr-box"></div>
+        <p id="share-qr-note" class="small-muted"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="settings.js"></script>
+  <script src="codegen.js"></script>
+  <script src="simulator.js"></script>
+  <script src="checker.js"></script>
+  <script src="examples.js"></script>
+  <script src="collab.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

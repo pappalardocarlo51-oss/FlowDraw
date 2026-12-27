@@ -1,0 +1,8 @@
+# Build artifacts & large binaries (FlowDraw.exe is distributed via GitHub Releases)
+flowdraw-rs/target/
+FlowDraw.exe
+WebView2Loader.dll
+*.bak
+*.log
+.DS_Store
+Thumbs.db
