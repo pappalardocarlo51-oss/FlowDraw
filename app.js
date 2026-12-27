@@ -8102,6 +8102,39 @@
     }, true);
   }
 
+  // Adaptive Display Refresh Rate Detection (60 / 120 / 144 / 165 / 240 Hz)
+  window.__displayHz = 60;
+  (function detectDisplayHz() {
+    let frames = 0;
+    let firstTs = 0;
+    const sample = (ts) => {
+      if (!firstTs) firstTs = ts;
+      else frames++;
+      if (frames >= 24) {
+        const dt = (ts - firstTs) / frames;
+        if (dt > 1) {
+          const rawHz = 1000 / dt;
+          const std = [60, 75, 90, 120, 144, 165, 240, 360];
+          const best = std.reduce((a, b) => (Math.abs(b - rawHz) < Math.abs(a - rawHz) ? b : a), 60);
+          window.__displayHz = best;
+          document.documentElement.dataset.hz = String(best);
+        }
+        return;
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  })();
+
   initCustomSelects();
   init();
+
+  // Reveal native desktop window only after the first full paint (zero white flash)
+  if (window.ipc && typeof window.ipc.postMessage === 'function') {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        try { window.ipc.postMessage(JSON.stringify({ cmd: 'win_ready' })); } catch (_) {}
+      });
+    });
+  }
 })();

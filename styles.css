@@ -5101,6 +5101,21 @@ select.cselect-native {
   color: var(--primary);
 }
 
+/* GPU-Accelerated Zero-Lag Menus & Popovers (Native 60/120/144/240Hz) */
+.cselect-menu,
+.var-mention-menu,
+.collab-popover,
+.dropdown-menu,
+.context-menu,
+.port-quick-menu,
+.card-more-menu,
+.modal-card,
+.present-step-card {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  contain: layout style;
+}
+
 .present-vars-list {
   padding: 8px;
   display: flex;

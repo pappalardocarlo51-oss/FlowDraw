@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.2.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -1082,26 +1082,35 @@
           },
           {
             title: isIt ? `Aggiornamenti (v${APP_VERSION})` : `Updates (v${APP_VERSION})`,
-            desc: isIt ? 'Repository GitHub (es. utente/flowdraw)' : 'GitHub repository (e.g. user/flowdraw)',
-            control: (() => {
-              const wrap = document.createElement('div');
-              wrap.className = 'update-settings-row';
-              const inp = document.createElement('input');
-              inp.type = 'text';
-              inp.className = 'settings-text-input';
-              inp.placeholder = 'utente/flowdraw';
-              inp.value = settings.updateRepo || '';
-              inp.addEventListener('change', () => {
-                settings.updateRepo = inp.value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
-                inp.value = settings.updateRepo;
-                saveSettings();
-              });
-              const btn = makeButton(isIt ? 'Controlla' : 'Check', () => checkForUpdates(false));
-              wrap.appendChild(inp);
-              wrap.appendChild(btn);
-              return wrap;
-            })(),
+            desc: isIt ? 'Controlla se è disponibile una nuova versione' : 'Check if a new version is available',
+            control: makeButton(isIt ? 'Controlla' : 'Check', () => checkForUpdates(false)),
           },
+          ...(window.__isDevOwner ? [{
+            title: 'Pubblica nuova versione',
+            desc: 'Compila e carica la nuova Release su GitHub (solo sul tuo PC)',
+            control: (() => {
+              const btn = makeButton('Pubblica', () => {
+                const parts = APP_VERSION.split('.').map((n) => parseInt(n, 10) || 0);
+                const suggested = `${parts[0]}.${parts[1] + 1}.0`;
+                const ver = prompt('Numero nuova versione (es. 1.1.0):', suggested);
+                if (!ver || !/^\d+\.\d+\.\d+$/.test(ver.trim())) return;
+                const notes = prompt('Note della release (opzionale):', `Aggiornamento FlowDraw v${ver.trim()}`) || `Aggiornamento FlowDraw v${ver.trim()}`;
+                btn.disabled = true;
+                btn.textContent = 'Pubblicazione...';
+                window.__onPublishDone = (ok, msg) => {
+                  btn.disabled = false;
+                  btn.textContent = 'Pubblica';
+                  if (hooks.showToast) hooks.showToast(msg || (ok ? 'Pubblicato!' : 'Errore pubblicazione'));
+                };
+                try {
+                  window.ipc?.postMessage(JSON.stringify({ cmd: 'publish_release', version: ver.trim(), notes }));
+                } catch (_) {
+                  window.__onPublishDone(false, 'Errore avvio pubblicazione');
+                }
+              }, true);
+              return btn;
+            })(),
+          }] : []),
           {
             title: isIt ? 'Ripristina impostazioni' : 'Reset settings',
             desc: '',

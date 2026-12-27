@@ -34,12 +34,14 @@ const ASSET_EXAMPLES_JS: &[u8] = include_bytes!("../../examples.js");
 enum AppCommand {
     SetTitle(String),
     SetTheme(Option<Theme>),
+    ShowWindow,
     Minimize,
     Maximize,
     DragWindow,
     ResizeWindow(ResizeDirection),
     CloseWindow,
     UpdateError(String),
+    PublishDone(bool, String),
 }
 
 fn app_data_root() -> PathBuf {
@@ -439,13 +441,31 @@ fn run_safe_self_update(_url: &str) -> Result<(), String> {
     Err("Aggiornamento automatico disponibile solo su Windows".to_string())
 }
 
+fn find_owner_publish_script() -> Option<PathBuf> {
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join("pubblica.ps1");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        let p = cwd.join("pubblica.ps1");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 fn main() -> wry::Result<()> {
-    // Trim unused WebView2 / Chromium features & GPU process overhead (~100 MB RAM saved)
+    // Keep GPU compositor enabled for native 120/144/240Hz smoothness while trimming unused Chromium services
     #[cfg(target_os = "windows")]
     if env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-gpu --disable-extensions --disable-background-networking --disable-sync --disable-translate --disable-component-update --disable-domain-reliability --disable-default-apps --disable-gpu-shader-disk-cache --disable-breakpad --disable-crash-reporter --disable-speech-api --disable-logging --no-pings --renderer-process-limit=1 --disk-cache-size=1048576 --media-cache-size=1048576 --js-flags=--max-old-space-size=48 --disable-features=msEdgeSpellcheck,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AutofillServerCommunication,InterestFeedContentSuggestions",
+            "--disable-extensions --disable-background-networking --disable-sync --disable-translate --disable-component-update --disable-domain-reliability --disable-default-apps --disable-breakpad --disable-crash-reporter --disable-speech-api --disable-logging --no-pings --renderer-process-limit=1 --disk-cache-size=1048576 --media-cache-size=1048576 --js-flags=--max-old-space-size=48 --disable-features=msEdgeSpellcheck,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AutofillServerCommunication,InterestFeedContentSuggestions",
         );
     }
 
@@ -462,6 +482,7 @@ fn main() -> wry::Result<()> {
     let mut win_builder = WindowBuilder::new()
         .with_title("FlowDraw")
         .with_decorations(false)
+        .with_visible(false)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(860.0, 580.0));
 
@@ -473,7 +494,12 @@ fn main() -> wry::Result<()> {
 
     let mut web_context = WebContext::new(Some(webview_profile));
     let projects_for_ipc = projects_dir.clone();
-    let hydrate_js = build_projects_hydration_script(&projects_dir);
+    let owner_script = find_owner_publish_script();
+    let owner_script_ipc = owner_script.clone();
+    let mut hydrate_js = build_projects_hydration_script(&projects_dir);
+    if owner_script.is_some() {
+        hydrate_js.push_str("window.__isDevOwner=true;");
+    }
 
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_custom_protocol("flowdraw".into(), |_webview_id, request| {
@@ -516,6 +542,7 @@ fn main() -> wry::Result<()> {
                         let _ = fs::remove_file(projects_for_ipc.join(format!("{safe}.flowdraw")));
                     }
                 }
+                Some("win_ready") => { let _ = proxy.send_event(AppCommand::ShowWindow); }
                 Some("win_min") => { let _ = proxy.send_event(AppCommand::Minimize); }
                 Some("win_max") => { let _ = proxy.send_event(AppCommand::Maximize); }
                 Some("win_drag") => { let _ = proxy.send_event(AppCommand::DragWindow); }
@@ -528,6 +555,38 @@ fn main() -> wry::Result<()> {
                                 let _ = proxy_upd.send_event(AppCommand::UpdateError(msg));
                             } else {
                                 let _ = proxy_upd.send_event(AppCommand::CloseWindow);
+                            }
+                        });
+                    }
+                }
+                Some("publish_release") => {
+                    if let (Some(script), Some(ver)) = (owner_script_ipc.clone(), json_get_str(body, "version")) {
+                        let notes = json_get_str(body, "notes").unwrap_or_else(|| format!("Aggiornamento FlowDraw v{ver}"));
+                        let proxy_pub = proxy.clone();
+                        std::thread::spawn(move || {
+                            #[cfg(target_os = "windows")]
+                            let res = {
+                                use std::os::windows::process::CommandExt;
+                                let dir = script.parent().unwrap_or_else(|| Path::new("."));
+                                Command::new("powershell.exe")
+                                    .current_dir(dir)
+                                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                                    .arg(&script)
+                                    .arg(&ver)
+                                    .arg(&notes)
+                                    .creation_flags(0x0800_0000)
+                                    .status()
+                            };
+                            #[cfg(not(target_os = "windows"))]
+                            let res: std::io::Result<std::process::ExitStatus> = Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Windows only"));
+
+                            match res {
+                                Ok(st) if st.success() => {
+                                    let _ = proxy_pub.send_event(AppCommand::PublishDone(true, format!("Release v{ver} pubblicata su GitHub!")));
+                                }
+                                _ => {
+                                    let _ = proxy_pub.send_event(AppCommand::PublishDone(false, "Pubblicazione fallita (controlla che non ci siano altre finestre FlowDraw aperte)".to_string()));
+                                }
                             }
                         });
                     }
@@ -552,6 +611,7 @@ fn main() -> wry::Result<()> {
             }
         })
         .with_devtools(cfg!(debug_assertions))
+        .with_background_color((17, 17, 19, 255))
         .with_url("flowdraw://localhost/index.html");
 
     if !hydrate_js.is_empty() {
@@ -562,6 +622,14 @@ fn main() -> wry::Result<()> {
     let builder = builder.with_https_scheme(true);
 
     let mut webview = Some(builder.build(&window)?);
+    let mut shown = false;
+
+    // Safety fallback: ensure window becomes visible even if JS takes longer than expected
+    let proxy_fallback = event_loop.create_proxy();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2200));
+        let _ = proxy_fallback.send_event(AppCommand::ShowWindow);
+    });
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -571,8 +639,16 @@ fn main() -> wry::Result<()> {
                 ..
             }
             | Event::UserEvent(AppCommand::CloseWindow) => {
+                window.set_visible(false);
                 let _ = webview.take();
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(AppCommand::ShowWindow) => {
+                if !shown {
+                    shown = true;
+                    window.set_visible(true);
+                    window.set_focus();
+                }
             }
             Event::UserEvent(AppCommand::SetTitle(title)) => {
                 window.set_title(&title);
@@ -597,6 +673,14 @@ fn main() -> wry::Result<()> {
                     let safe = msg.replace('\\', "\\\\").replace('"', "\\\"");
                     let _ = wv.evaluate_script(&format!(
                         "if(window.__onUpdateError)window.__onUpdateError(\"{safe}\");"
+                    ));
+                }
+            }
+            Event::UserEvent(AppCommand::PublishDone(ok, msg)) => {
+                if let Some(wv) = webview.as_ref() {
+                    let safe = msg.replace('\\', "\\\\").replace('"', "\\\"");
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__onPublishDone)window.__onPublishDone({ok},\"{safe}\");"
                     ));
                 }
             }
