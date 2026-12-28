@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -14,6 +14,11 @@
     reducedMotion: false,
     language: 'it',            // 'it' | 'en'
     defaultCodeLang: 'c',      // 'c' | 'python' | 'pseudocode' | 'javascript'
+    cMainStyle: 'simple',      // 'simple' (int main()) | 'void' (int main(void))
+    defaultArrowMode: 'auto',  // 'auto' | 'all' | 'none'
+    lastGridStyle: 'dots',     // remembers last visible grid when toggling off
+    codeFontSize: 13,          // 11..22
+    onboardingDone: false,     // shows first-run student questionnaire once
     varTriggerChar: '@',       // '@' | '$' | '/' | '#'
     codeSkeletonC: '#include <stdio.h>\n\nint main() {\n    \n    return 0;\n}',
     codeSkeletonPython: '',
@@ -508,6 +513,8 @@
       [16, 81, 589, 24, 6, [6, 26, 50, 74]], [17, 85, 647, 28, 6, [6, 30, 54, 78]], [18, 89, 721, 30, 6, [6, 30, 56, 82]],
       [19, 93, 795, 28, 7, [6, 30, 58, 86]], [20, 97, 861, 28, 8, [6, 34, 62, 90]],
       [21, 101, 932, 28, 8, [6, 28, 50, 72, 94]], [22, 105, 1006, 28, 9, [6, 26, 50, 74, 98]],
+      [23, 109, 1094, 30, 9, [6, 30, 54, 78, 102]], [24, 113, 1174, 30, 10, [6, 28, 54, 80, 106]],
+      [25, 117, 1276, 26, 12, [6, 32, 58, 84, 110]], [26, 121, 1370, 28, 12, [6, 30, 58, 86, 114]],
     ];
 
     function encodeToSvg(text) {
@@ -656,11 +663,21 @@
     const compact = { t: doc.title || 'Flowchart', n: nodes, e: edges };
     if (doc.problemText) compact.p = doc.problemText;
     if (doc.arrowMode && doc.arrowMode !== 'auto') compact.am = doc.arrowMode;
-    return `${window.location.href.split('#')[0]}#flow2=${LZ.compressToURI(JSON.stringify(compact))}`;
+    let baseUrl = window.location.href.split('#')[0];
+    const isLocalHost = /^(flowdraw:|file:|https?:\/\/(localhost|127\.0\.0\.1|flowdraw\.localhost))/i.test(baseUrl);
+    if (isLocalHost) {
+      const repo = (settings.updateRepo || 'pappalardocarlo51-oss/FlowDraw').split('/');
+      const owner = repo[0] || 'pappalardocarlo51-oss';
+      const name = repo[1] || 'FlowDraw';
+      baseUrl = `https://${owner}.github.io/${name}/`;
+    }
+    return `${baseUrl}#flow2=${LZ.compressToURI(JSON.stringify(compact))}`;
   }
 
-  function tryDecodeShareHash() {
-    const h = window.location.hash || '';
+  function decodeShareString(raw) {
+    const str = String(raw || '').trim();
+    const hashIdx = str.indexOf('#');
+    const h = hashIdx >= 0 ? str.slice(hashIdx) : (str.startsWith('flow2=') || str.startsWith('flow=') ? `#${str}` : '');
     if (h.startsWith('#flow2=')) {
       try {
         const compact = JSON.parse(LZ.decompressFromURI(h.slice(7)));
@@ -681,6 +698,12 @@
         });
       } catch (_) { return null; }
     }
+    return null;
+  }
+
+  function tryDecodeShareHash() {
+    const h = window.location.hash || '';
+    if (h.startsWith('#flow2=')) return decodeShareString(h);
     if (!h.startsWith('#flow=')) return null;
     try {
       let b64 = h.slice(6).replace(/-/g, '+').replace(/_/g, '/');
@@ -960,6 +983,41 @@
               ['javascript', 'JavaScript'],
             ], settings.defaultCodeLang, (v) => {
               settings.defaultCodeLang = v; saveSettings(); applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Stile funzione main in C' : 'C main() signature style',
+            desc: isIt ? 'Scegli int main() semplice (senza void) o int main(void)' : 'Choose beginner int main() or standard int main(void)',
+            control: makeSelect([
+              ['simple', 'int main()  (semplice, senza void)'],
+              ['void', 'int main(void)  (standard ANSI)'],
+            ], settings.cMainStyle || 'simple', (v) => {
+              settings.cMainStyle = v;
+              saveSettings();
+              applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Punte delle frecce' : 'Arrowheads style',
+            desc: isIt ? 'Dove mostrare le punte sui collegamenti del diagramma' : 'Where to show arrowheads on flowchart edges',
+            control: makeSelect([
+              ['auto', isIt ? 'Automatiche (solo bivi e cicli)' : 'Automatic (branches & loops)'],
+              ['all', isIt ? 'Su tutte le frecce' : 'On all edges'],
+              ['none', isIt ? 'Nessuna punta' : 'No arrowheads'],
+            ], settings.defaultArrowMode || 'auto', (v) => {
+              settings.defaultArrowMode = v;
+              saveSettings();
+              const sel = document.getElementById('select-arrow-mode');
+              if (sel) { sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+              applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Questionario iniziale' : 'Setup questionnaire',
+            desc: isIt ? 'Ripeti la configurazione guidata per adattare l\'app a ciò che studi' : 'Re-run the guided setup wizard anytime',
+            control: makeButton(isIt ? 'Ripeti questionario' : 'Re-run wizard', () => {
+              closeSettingsModal();
+              openOnboarding();
             }),
           },
           {
@@ -1389,6 +1447,24 @@
       if (hooks.showToast) hooks.showToast(settings.language === 'en' ? 'Link copied!' : 'Link copiato negli appunti!');
     });
 
+    document.getElementById('btn-import-share-link')?.addEventListener('click', () => {
+      const inp = document.getElementById('share-import-input');
+      if (!inp || !inp.value.trim()) return;
+      const doc = decodeShareString(inp.value.trim());
+      if (!doc) {
+        if (hooks.showToast) hooks.showToast('Link non valido: incolla un link FlowDraw (#flow2=...)');
+        return;
+      }
+      if (hooks.loadDoc) hooks.loadDoc(doc);
+      inp.value = '';
+      document.getElementById('share-modal')?.classList.add('hidden');
+      if (hooks.showToast) hooks.showToast('Flowchart caricato dal link!');
+    });
+
+    if (!settings.onboardingDone) {
+      setTimeout(() => openOnboarding(), 450);
+    }
+
     document.getElementById('btn-toggle-traccia')?.addEventListener('click', () => {
       document.getElementById('traccia-compartment')?.classList.toggle('collapsed');
     });
@@ -1484,6 +1560,260 @@
     }
   }
 
+  // --- First-Run Student Onboarding Wizard with Live Animated Previews ---
+  let onboardingStep = 0;
+
+  function buildArrowPreviewSvg(arrowMode, isDark) {
+    const bg = isDark ? '#141417' : '#f8fafc';
+    const stroke = isDark ? '#94a3b8' : '#475569';
+    const nodeFill = isDark ? '#1e293b' : '#ffffff';
+    const textCol = isDark ? '#f1f5f9' : '#0f172a';
+    const showStraight = arrowMode === 'all';
+    const showBranch = arrowMode !== 'none';
+    const mStraight = showStraight ? 'marker-end="url(#ob-arr)"' : '';
+    const mBranch = showBranch ? 'marker-end="url(#ob-arr-blue)"' : '';
+    return `
+      <svg class="onboarding-svg-preview" viewBox="0 0 280 190" style="background:${bg}">
+        <defs>
+          <marker id="ob-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M0 1.5 L10 5 L0 8.5 z" fill="${stroke}"/>
+          </marker>
+          <marker id="ob-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M0 1.5 L10 5 L0 8.5 z" fill="#3b82f6"/>
+          </marker>
+        </defs>
+        <line x1="140" y1="36" x2="140" y2="60" stroke="${stroke}" stroke-width="2" ${mStraight}/>
+        <line x1="140" y1="36" x2="140" y2="60" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
+        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="#3b82f6" stroke-width="2" ${mBranch}/>
+        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="#60a5fa" stroke-width="2" class="ob-flow-anim"/>
+        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="#3b82f6" stroke-width="2" ${mBranch}/>
+        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="#60a5fa" stroke-width="2" class="ob-flow-anim"/>
+        <rect x="98" y="10" width="84" height="26" rx="13" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <text x="140" y="27" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Inizio</text>
+        <polygon points="140,62 185,84 140,106 95,84" fill="${isDark ? '#451a03' : '#fffbeb'}" stroke="#d97706" stroke-width="2"/>
+        <text x="140" y="88" text-anchor="middle" font-size="10.5" font-weight="700" fill="${textCol}">i &lt; 5</text>
+        <text x="205" y="77" font-size="10" font-weight="700" fill="#16a34a">V</text>
+        <rect x="95" y="130" width="90" height="28" rx="4" fill="${nodeFill}" stroke="#4f46e5" stroke-width="2"/>
+        <text x="140" y="148" text-anchor="middle" font-size="10.5" font-weight="600" fill="${textCol}">i = i + 1</text>
+      </svg>`;
+  }
+
+  function buildCanvasPreviewSvg(gridStyle, themeMode) {
+    const isDark = themeMode === 'dark' || (themeMode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    const bg = isDark ? '#0f1014' : '#ffffff';
+    const gridCol = isDark ? '#27272a' : '#cbd5e1';
+    const nodeFill = isDark ? '#18181b' : '#eef2ff';
+    const textCol = isDark ? '#f4f4f5' : '#1e293b';
+    const pat = gridStyle === 'dots'
+      ? `<pattern id="ob-g" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="${gridCol}"/></pattern>`
+      : gridStyle === 'squares'
+        ? `<pattern id="ob-g" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M 16 0 L 0 0 0 16" fill="none" stroke="${gridCol}" stroke-width="0.9"/></pattern>`
+        : '';
+    return `
+      <svg class="onboarding-svg-preview" viewBox="0 0 280 190" style="background:${bg}">
+        <defs>${pat}</defs>
+        ${pat ? '<rect width="280" height="190" fill="url(#ob-g)"/>' : ''}
+        <line x1="140" y1="54" x2="140" y2="82" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
+        <line x1="140" y1="114" x2="140" y2="142" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
+        <rect x="94" y="26" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <text x="140" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Inizio</text>
+        <rect x="82" y="82" width="116" height="32" rx="5" fill="${nodeFill}" stroke="#4f46e5" stroke-width="2"/>
+        <text x="140" y="102" text-anchor="middle" font-size="11" font-weight="600" fill="${textCol}">somma = a + b</text>
+        <rect x="94" y="142" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <text x="140" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Fine</text>
+      </svg>`;
+  }
+
+  function renderOnboardingStep() {
+    const body = document.getElementById('onboarding-body');
+    const pill = document.getElementById('onboarding-step-pill');
+    const title = document.getElementById('onboarding-title');
+    const subtitle = document.getElementById('onboarding-subtitle');
+    const btnPrev = document.getElementById('btn-onboarding-prev');
+    const btnNext = document.getElementById('btn-onboarding-next');
+    const dots = document.getElementById('onboarding-dots');
+    if (!body) return;
+
+    const total = 3;
+    if (pill) pill.textContent = `Passo ${onboardingStep + 1} di ${total}`;
+    if (btnPrev) btnPrev.style.visibility = onboardingStep === 0 ? 'hidden' : 'visible';
+    if (btnNext) btnNext.textContent = onboardingStep === total - 1 ? 'Inizia a usare FlowDraw ✓' : 'Avanti →';
+    if (dots) {
+      dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="onboarding-dot${i === onboardingStep ? ' active' : ''}"></span>`).join('');
+    }
+
+    if (onboardingStep === 0) {
+      if (title) title.textContent = 'Cosa stai studiando?';
+      if (subtitle) subtitle.textContent = 'Adatteremo il codice generato e gli aiuti al tuo livello scolastico.';
+      const lang = settings.defaultCodeLang || 'c';
+      const cStyle = settings.cMainStyle || 'simple';
+      const sampleCode = lang === 'python'
+        ? `a = int(input())\nb = int(input())\nsomma = a + b\nprint("Risultato:", somma)`
+        : lang === 'pseudocode'
+          ? `INIZIO\n  LEGGI a, b\n  somma ← a + b\n  SCRIVI somma\nFINE`
+          : `#include <stdio.h>\n\n${cStyle === 'void' ? 'int main(void)' : 'int main()'} {\n    int a, b, somma;\n    scanf("%d", &a);\n    somma = a + b;\n    printf("%d\\n", somma);\n    return 0;\n}`;
+
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-choice-label">Linguaggio principale</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${lang === 'c' ? ' active' : ''}" data-ob-lang="c"><strong>C</strong><span>Scuola / Dev-C++</span></button>
+            <button type="button" class="onboarding-opt${lang === 'python' ? ' active' : ''}" data-ob-lang="python"><strong>Python</strong><span>Semplice e moderno</span></button>
+            <button type="button" class="onboarding-opt${lang === 'pseudocode' ? ' active' : ''}" data-ob-lang="pseudocode"><strong>Pseudo</strong><span>Solo logica</span></button>
+          </div>
+          ${lang === 'c' ? `
+          <div class="onboarding-choice-label">Come scrivi il main in C?</div>
+          <div class="onboarding-opt-group">
+            <button type="button" class="onboarding-opt${cStyle === 'simple' ? ' active' : ''}" data-ob-cstyle="simple">
+              <strong>int main() — Semplice (Consigliato)</strong>
+              <span>Senza "void", identico a come si usa a scuola su Dev-C++.</span>
+            </button>
+            <button type="button" class="onboarding-opt${cStyle === 'void' ? ' active' : ''}" data-ob-cstyle="void">
+              <strong>int main(void) — Standard ANSI</strong>
+              <span>Per chi ha già studiato funzioni e parametri in C.</span>
+            </button>
+          </div>` : ''}
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">Anteprima codice generato</div>
+          <pre class="onboarding-code-preview"></pre>
+        </div>`;
+      body.querySelector('.onboarding-code-preview').textContent = sampleCode;
+
+      body.querySelectorAll('[data-ob-lang]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.defaultCodeLang = b.dataset.obLang;
+          saveSettings();
+          applyVisualSettings();
+          renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-cstyle]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.cMainStyle = b.dataset.obCstyle;
+          settings.codeSkeletonC = b.dataset.obCstyle === 'void'
+            ? '#include <stdio.h>\n\nint main(void) {\n    \n    return 0;\n}'
+            : '#include <stdio.h>\n\nint main() {\n    \n    return 0;\n}';
+          saveSettings();
+          applyVisualSettings();
+          renderOnboardingStep();
+        });
+      });
+    } else if (onboardingStep === 1) {
+      if (title) title.textContent = 'Come preferisci le frecce?';
+      if (subtitle) subtitle.textContent = 'Guarda l\'anteprima animata a destra per vedere subito cosa cambia.';
+      const am = settings.defaultArrowMode || 'auto';
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-opt-group">
+            <button type="button" class="onboarding-opt${am === 'auto' ? ' active' : ''}" data-ob-arrow="auto">
+              <strong>Automatiche (Consigliato)</strong>
+              <span>Punte solo nei bivi e nei ritorni dei cicli, pulito come sul quaderno.</span>
+            </button>
+            <button type="button" class="onboarding-opt${am === 'all' ? ' active' : ''}" data-ob-arrow="all">
+              <strong>Tutte le frecce</strong>
+              <span>Mostra la punta su ogni singolo collegamento tra blocchi.</span>
+            </button>
+            <button type="button" class="onboarding-opt${am === 'none' ? ' active' : ''}" data-ob-arrow="none">
+              <strong>Nessuna punta</strong>
+              <span>Solo linee pulite senza punte.</span>
+            </button>
+          </div>
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">Anteprima dal vivo</div>
+          ${buildArrowPreviewSvg(am, resolveTheme() === 'dark')}
+        </div>`;
+
+      body.querySelectorAll('[data-ob-arrow]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.defaultArrowMode = b.dataset.obArrow;
+          saveSettings();
+          const sel = document.getElementById('select-arrow-mode');
+          if (sel) { sel.value = b.dataset.obArrow; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+          renderOnboardingStep();
+        });
+      });
+    } else {
+      if (title) title.textContent = 'Scegli il tuo foglio e tema';
+      if (subtitle) subtitle.textContent = 'Potrai cambiare tutto in qualsiasi momento dalle Impostazioni.';
+      const gs = settings.gridStyle || 'dots';
+      const th = settings.theme || 'light';
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-choice-label">Sfondo del foglio</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${gs === 'dots' ? ' active' : ''}" data-ob-grid="dots"><strong>Puntini</strong></button>
+            <button type="button" class="onboarding-opt${gs === 'squares' ? ' active' : ''}" data-ob-grid="squares"><strong>Quadretti</strong></button>
+            <button type="button" class="onboarding-opt${gs === 'none' ? ' active' : ''}" data-ob-grid="none"><strong>Bianco</strong></button>
+          </div>
+          <div class="onboarding-choice-label">Tema dell'app</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${th === 'light' ? ' active' : ''}" data-ob-theme="light"><strong>Chiaro</strong></button>
+            <button type="button" class="onboarding-opt${th === 'dark' ? ' active' : ''}" data-ob-theme="dark"><strong>Scuro</strong></button>
+            <button type="button" class="onboarding-opt${th === 'system' ? ' active' : ''}" data-ob-theme="system"><strong>Sistema</strong></button>
+          </div>
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">Anteprima dal vivo</div>
+          ${buildCanvasPreviewSvg(gs, th)}
+        </div>`;
+
+      body.querySelectorAll('[data-ob-grid]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.gridStyle = b.dataset.obGrid;
+          if (b.dataset.obGrid !== 'none') settings.lastGridStyle = b.dataset.obGrid;
+          saveSettings();
+          applyVisualSettings();
+          renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-theme]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.theme = b.dataset.obTheme;
+          saveSettings();
+          applyVisualSettings();
+          renderOnboardingStep();
+        });
+      });
+    }
+  }
+
+  function closeOnboarding() {
+    settings.onboardingDone = true;
+    saveSettings();
+    document.getElementById('onboarding-modal')?.classList.add('hidden');
+  }
+
+  function openOnboarding() {
+    const modal = document.getElementById('onboarding-modal');
+    if (!modal) return;
+    onboardingStep = 0;
+    renderOnboardingStep();
+    modal.classList.remove('hidden');
+
+    const btnPrev = document.getElementById('btn-onboarding-prev');
+    const btnNext = document.getElementById('btn-onboarding-next');
+    const btnSkip = document.getElementById('btn-onboarding-skip');
+    if (btnPrev && !btnPrev.dataset.bound) {
+      btnPrev.dataset.bound = '1';
+      btnPrev.addEventListener('click', () => {
+        if (onboardingStep > 0) { onboardingStep--; renderOnboardingStep(); }
+      });
+    }
+    if (btnNext && !btnNext.dataset.bound) {
+      btnNext.dataset.bound = '1';
+      btnNext.addEventListener('click', () => {
+        if (onboardingStep < 2) { onboardingStep++; renderOnboardingStep(); }
+        else { closeOnboarding(); if (hooks.showToast) hooks.showToast('Preferenze salvate! Puoi rifare il questionario dalle Impostazioni.'); }
+      });
+    }
+    if (btnSkip && !btnSkip.dataset.bound) {
+      btnSkip.dataset.bound = '1';
+      btnSkip.addEventListener('click', closeOnboarding);
+    }
+  }
+
   window.FlowSettings = {
     init,
     get: () => settings,
@@ -1494,12 +1824,14 @@
     openSettingsModal,
     openNotesBinder,
     openShareModal,
+    openOnboarding,
     applyVisualSettings,
     checkForUpdates,
     APP_VERSION,
     serializeCompactDoc,
     inflateDocument,
     encodeDocToShareUrl,
+    decodeShareString,
     tryDecodeShareHash,
     QR,
     LZ,

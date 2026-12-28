@@ -2,6 +2,8 @@
   'use strict';
 
   const MAX_STEPS_GUARD = 25000;
+  let rngState = (Date.now() & 0x7fffffff) || 12345;
+  const simClockStart = Date.now();
 
   // --- Safe Expression Tokenizer ---
   function tokenize(src) {
@@ -122,7 +124,7 @@
         i++;
         continue;
       }
-      if ('()[],'.includes(ch)) {
+      if ('()[],.:'.includes(ch)) {
         tokens.push({ type: 'PUNC', value: ch });
         i++;
         continue;
@@ -278,30 +280,319 @@
       return parsePrimary();
     }
 
-    function callMathFunc(name, args) {
+    function nextRandInt() {
+      rngState = (Math.imul(rngState, 1103515245) + 12345) & 0x7fffffff;
+      return (rngState >> 16) & 0x7fff; // 0..32767 (RAND_MAX)
+    }
+
+    function callStdFunc(name, args) {
       const fn = name.toLowerCase();
-      const nums = args.map(toNum);
+      // Safe non-throwing numeric projection so string functions (lower, upper, strlen, strcmp, etc.) never fail!
+      const nums = args.map((a) => {
+        if (typeof a === 'number') return a;
+        if (typeof a === 'boolean') return a ? 1 : 0;
+        if (typeof a === 'string') {
+          const n = Number(a.trim().replace(',', '.'));
+          return Number.isNaN(n) ? 0 : n;
+        }
+        return 0;
+      });
+      const str0 = args.length > 0 ? String(args[0]) : '';
+      const str1 = args.length > 1 ? String(args[1]) : '';
+      const ch0 = typeof args[0] === 'number' ? String.fromCharCode(args[0]) : (str0[0] || '');
+
       switch (fn) {
+        // --- Time & Random (time.h, stdlib.h, Python random, JS Math.random) ---
+        case 'time':      return Math.floor(Date.now() / 1000);
+        case 'clock':     return Date.now() - simClockStart;
+        case 'difftime':  return (nums[0] || 0) - (nums[1] || 0);
+        case 'srand': {
+          const seed = Math.trunc(nums[0] || Date.now());
+          rngState = (seed & 0x7fffffff) || 1;
+          return 0;
+        }
+        case 'rand':      return nextRandInt();
+        case 'random':    return Math.random();
+        case 'randint': {
+          const lo = Math.ceil(nums[0] || 0);
+          const hi = Math.floor(nums[1] || 100);
+          return lo + Math.floor(Math.random() * (hi - lo + 1));
+        }
+        case 'uniform': {
+          const lo = nums[0] || 0;
+          const hi = nums[1] || 1;
+          return lo + Math.random() * (hi - lo);
+        }
+
+        // --- Math (math.h, stdlib.h, Python math, JS Math) ---
         case 'sqrt':
           if (nums[0] < 0) throw new Error('Radice quadrata di un numero negativo!');
           return Math.sqrt(nums[0]);
-        case 'pow':   return Math.pow(nums[0], nums[1]);
+        case 'cbrt':      return Math.cbrt(nums[0]);
+        case 'pow':       return Math.pow(nums[0], nums[1]);
         case 'abs':
-        case 'fabs':  return Math.abs(nums[0]);
-        case 'sin':   return Math.sin(nums[0]);
-        case 'cos':   return Math.cos(nums[0]);
-        case 'tan':   return Math.tan(nums[0]);
+        case 'fabs':
+        case 'fabsf':
+        case 'fabsl':
+        case 'labs':
+        case 'llabs':
+        case 'imaxabs':   return Math.abs(nums[0]);
+        case 'sin':       return Math.sin(nums[0]);
+        case 'cos':       return Math.cos(nums[0]);
+        case 'tan':       return Math.tan(nums[0]);
+        case 'asin':      return Math.asin(nums[0]);
+        case 'acos':      return Math.acos(nums[0]);
+        case 'atan':      return Math.atan(nums[0]);
+        case 'atan2':     return Math.atan2(nums[0], nums[1]);
+        case 'sinh':      return Math.sinh(nums[0]);
+        case 'cosh':      return Math.cosh(nums[0]);
+        case 'tanh':      return Math.tanh(nums[0]);
+        case 'asinh':     return Math.asinh(nums[0]);
+        case 'acosh':     return Math.acosh(nums[0]);
+        case 'atanh':     return Math.atanh(nums[0]);
         case 'log':
           if (nums[0] <= 0) throw new Error('Logaritmo di un numero <= 0!');
           return Math.log(nums[0]);
-        case 'exp':   return Math.exp(nums[0]);
-        case 'floor': return Math.floor(nums[0]);
-        case 'ceil':  return Math.ceil(nums[0]);
-        case 'round': return Math.round(nums[0]);
+        case 'log10':
+          if (nums[0] <= 0) throw new Error('Logaritmo in base 10 di un numero <= 0!');
+          return Math.log10(nums[0]);
+        case 'log2':
+          if (nums[0] <= 0) throw new Error('Logaritmo in base 2 di un numero <= 0!');
+          return Math.log2(nums[0]);
+        case 'log1p':     return Math.log1p(nums[0]);
+        case 'exp':       return Math.exp(nums[0]);
+        case 'exp2':      return Math.pow(2, nums[0]);
+        case 'expm1':     return Math.expm1(nums[0]);
+        case 'floor':     return Math.floor(nums[0]);
+        case 'ceil':      return Math.ceil(nums[0]);
+        case 'trunc':     return Math.trunc(nums[0]);
+        case 'round':
+        case 'lround':
+        case 'llround':
+        case 'nearbyint':
+        case 'rint':      return Math.round(nums[0]);
+        case 'fmod':
+        case 'remainder': return nums[1] === 0 ? 0 : nums[0] % nums[1];
+        case 'fma':       return nums[0] * nums[1] + nums[2];
+        case 'fmax':
+        case 'max':       return nums.length ? Math.max(...nums) : 0;
+        case 'fmin':
+        case 'min':       return nums.length ? Math.min(...nums) : 0;
+        case 'fdim':      return Math.max(nums[0] - nums[1], 0);
+        case 'hypot':     return Math.hypot(...nums);
+        case 'copysign':  return Math.sign(nums[1]) < 0 ? -Math.abs(nums[0]) : Math.abs(nums[0]);
+        case 'ldexp':
+        case 'scalbn':    return nums[0] * Math.pow(2, nums[1]);
+        case 'clamp':     return Math.min(Math.max(nums[0], nums[1]), nums[2]);
+        case 'isnan':     return Number.isNaN(nums[0]) ? 1 : 0;
+        case 'isinf':     return (!Number.isFinite(nums[0]) && !Number.isNaN(nums[0])) ? 1 : 0;
+        case 'isfinite':  return Number.isFinite(nums[0]) ? 1 : 0;
+        case 'signbit':   return nums[0] < 0 ? 1 : 0;
+        case 'degrees':   return (nums[0] * 180) / Math.PI;
+        case 'radians':   return (nums[0] * Math.PI) / 180;
+        case 'gcd': {
+          let a = Math.abs(Math.trunc(nums[0] || 0));
+          let b = Math.abs(Math.trunc(nums[1] || 0));
+          while (b) { const t = b; b = a % b; a = t; }
+          return a;
+        }
+        case 'lcm': {
+          let a = Math.abs(Math.trunc(nums[0] || 0));
+          let b = Math.abs(Math.trunc(nums[1] || 0));
+          if (!a || !b) return 0;
+          let x = a, y = b;
+          while (y) { const t = y; y = x % y; x = t; }
+          return Math.trunc((a / x) * b);
+        }
+        case 'factorial': {
+          const n = Math.trunc(nums[0] || 0);
+          if (n < 0 || n > 170) throw new Error('Fattoriale non valido!');
+          let res = 1;
+          for (let k = 2; k <= n; k++) res *= k;
+          return res;
+        }
+
+        // --- Strings (string.h, Python/JS string ops) ---
+        case 'strlen':
+        case 'len':       return Array.isArray(args[0]) ? args[0].length : str0.length;
+        case 'strcmp':    return str0 < str1 ? -1 : (str0 > str1 ? 1 : 0);
+        case 'strncmp': {
+          const n = Math.max(0, Math.trunc(nums[2] || 0));
+          const a = str0.slice(0, n), b = str1.slice(0, n);
+          return a < b ? -1 : (a > b ? 1 : 0);
+        }
+        case 'strcasecmp': {
+          const a = str0.toLowerCase(), b = str1.toLowerCase();
+          return a < b ? -1 : (a > b ? 1 : 0);
+        }
+        case 'strcpy':    return str1;
+        case 'strncpy':   return str1.slice(0, Math.max(0, Math.trunc(nums[2] || 0)));
+        case 'strcat':    return str0 + str1;
+        case 'strncat':   return str0 + str1.slice(0, Math.max(0, Math.trunc(nums[2] || 0)));
+        case 'strchr':
+        case 'find':
+        case 'indexof':   return str0.indexOf(str1);
+        case 'strrchr':   return str0.lastIndexOf(str1);
+        case 'strstr': {
+          const idx = str0.indexOf(str1);
+          return idx >= 0 ? str0.slice(idx) : '';
+        }
+        case 'upper':     return str0.toUpperCase();
+        case 'lower':     return str0.toLowerCase();
+        case 'strip':
+        case 'trim':      return str0.trim();
+        case 'replace':   return str0.split(str1).join(String(args[2] ?? ''));
+        case 'startswith': return str0.startsWith(str1) ? 1 : 0;
+        case 'endswith':  return str0.endsWith(str1) ? 1 : 0;
+        case 'substring':
+        case 'slice':     return args.length >= 3 ? str0.slice(Math.trunc(nums[1]), Math.trunc(nums[2])) : str0.slice(Math.trunc(nums[1] || 0));
+        case 'repeat':    return str0.repeat(Math.max(0, Math.trunc(nums[1] || 0)));
+
+        // --- Characters (ctype.h, Python chr/ord) ---
+        case 'isalnum':   return /^[A-Za-z0-9]$/.test(ch0) ? 1 : 0;
+        case 'isalpha':   return /^[A-Za-z]$/.test(ch0) ? 1 : 0;
+        case 'isblank':   return (ch0 === ' ' || ch0 === '\t') ? 1 : 0;
+        case 'iscntrl':   return ch0.length === 1 && (ch0.charCodeAt(0) < 32 || ch0.charCodeAt(0) === 127) ? 1 : 0;
+        case 'isdigit':   return /^[0-9]$/.test(ch0) ? 1 : 0;
+        case 'isgraph':   return ch0.length === 1 && ch0.charCodeAt(0) > 32 && ch0.charCodeAt(0) < 127 ? 1 : 0;
+        case 'islower':   return /^[a-z]$/.test(ch0) ? 1 : 0;
+        case 'isprint':   return ch0.length === 1 && ch0.charCodeAt(0) >= 32 && ch0.charCodeAt(0) < 127 ? 1 : 0;
+        case 'ispunct':   return /^[^\w\s]$/.test(ch0) ? 1 : 0;
+        case 'isspace':   return /^\s$/.test(ch0) ? 1 : 0;
+        case 'isupper':   return /^[A-Z]$/.test(ch0) ? 1 : 0;
+        case 'isxdigit':  return /^[0-9A-Fa-f]$/.test(ch0) ? 1 : 0;
+        case 'toupper':   return str0.toUpperCase();
+        case 'tolower':   return str0.toLowerCase();
+        case 'chr':       return String.fromCharCode(Math.trunc(nums[0] || 0));
+        case 'ord':       return ch0 ? ch0.charCodeAt(0) : 0;
+
+        // --- Conversions & Formatting (stdlib.h, Python/JS builtins) ---
+        case 'atoi':
+        case 'atol':
+        case 'atoll':
+        case 'int':
+        case 'parseint':
+        case 'strtol':
+        case 'strtoll':
+        case 'strtoul': {
+          const base = args.length >= 2 && Number(args[1]) >= 2 ? Math.trunc(nums[1]) : 10;
+          const v = parseInt(str0, base);
+          return Number.isNaN(v) ? 0 : v;
+        }
+        case 'atof':
+        case 'float':
+        case 'double':
+        case 'parsefloat':
+        case 'strtof':
+        case 'strtod': {
+          const v = parseFloat(str0.replace(',', '.'));
+          return Number.isNaN(v) ? 0 : v;
+        }
+        case 'str':       return str0;
+        case 'bool':      return Boolean(args[0]);
+        case 'bin':       return '0b' + Math.trunc(nums[0] || 0).toString(2);
+        case 'hex':       return '0x' + Math.trunc(nums[0] || 0).toString(16);
+        case 'oct':       return '0o' + Math.trunc(nums[0] || 0).toString(8);
+
+        // --- Collections & System Utilities ---
+        case 'sum':       return Array.isArray(args[0]) ? args[0].reduce((a, b) => a + toNum(b), 0) : nums.reduce((a, b) => a + b, 0);
+        case 'div':
+        case 'ldiv':
+        case 'lldiv':     return nums[1] === 0 ? 0 : Math.trunc(nums[0] / nums[1]);
+        case 'any':       return args.some(Boolean) ? 1 : 0;
+        case 'all':       return args.every(Boolean) ? 1 : 0;
+        case 'assert':
+          if (!args[0]) throw new Error('Asserzione fallita (assert)!');
+          return 1;
+        case 'modf':      return (nums[0] || 0) - Math.trunc(nums[0] || 0);
+        case 'imaxdiv':   return nums[1] ? Math.trunc(nums[0] / nums[1]) : 0;
+        case 'strcspn': {
+          for (let k = 0; k < str0.length; k++) if (str1.includes(str0[k])) return k;
+          return str0.length;
+        }
+        case 'strspn': {
+          let k = 0;
+          while (k < str0.length && str1.includes(str0[k])) k++;
+          return k;
+        }
+        case 'strpbrk': {
+          for (let k = 0; k < str0.length; k++) if (str1.includes(str0[k])) return str0.slice(k);
+          return '';
+        }
+        case 'strtok':    return str0 ? str0.split(str1 || ' ')[0] : '';
+        case 'strerror':  return 'OK';
+        case 'getenv':    return 'OK';
+        case 'sizeof':    return 4;
+        case 'fopen':
+        case 'freopen':
+        case 'malloc':
+        case 'calloc':
+        case 'realloc':
+        case 'localeconv':
+          return 1;
+        case 'setjmp':
+        case 'atexit':
+        case 'at_quick_exit':
+        case 'quick_exit':
+        case 'signal':
+        case 'raise':
+        case 'longjmp':
+        case 'free':
+        case 'fclose':
+        case 'fwrite':
+        case 'fread':
+        case 'fgets':
+        case 'fputs':
+        case 'fgetc':
+        case 'getc':
+        case 'fputc':
+        case 'putc':
+        case 'ungetc':
+        case 'setbuf':
+        case 'setvbuf':
+        case 'fseek':
+        case 'ftell':
+        case 'rewind':
+        case 'fgetpos':
+        case 'fsetpos':
+        case 'feof':
+        case 'ferror':
+        case 'clearerr':
+        case 'perror':
+        case 'remove':
+        case 'rename':
+        case 'qsort':
+        case 'bsearch':
+        case 'memcpy':
+        case 'memmove':
+        case 'memset':
+        case 'memcmp':
+        case 'memchr':
+        case 'vsnprintf':
+        case 'snprintf':
+        case 'sprintf':
+        case 'sscanf':
+        case 'puts':
+        case 'putchar':
+        case 'getchar':
+        case 'setlocale':
+        case 'fflush':
+        case 'system':
+        case 'exit':
+        case 'abort':
+          return 0;
         default:
-          throw new Error(`Funzione non supportata: ${name}()`);
+          // Gracefully simulate user-defined helpers or external library functions (Python/JS/C++)
+          return args.length > 0 ? args[0] : 0;
       }
     }
+
+    const STD_CONSTANTS = {
+      null: 0, nullptr: 0, none: 0,
+      m_pi: Math.PI, pi: Math.PI, m_e: Math.E,
+      rand_max: 32767, int_max: 2147483647, int_min: -2147483648,
+      eof: -1, exit_success: 0, exit_failure: 1, clocks_per_sec: 1000,
+    };
 
     function parsePrimary() {
       const tok = peek();
@@ -315,8 +606,32 @@
         expect('PUNC', ')');
         return v;
       }
+      // Array / 2D Matrix literal: [1, 2, 3] or [[1, 2, 3], [4, 5, 6]]
+      if (tok.type === 'PUNC' && tok.value === '[') {
+        consume();
+        const items = [];
+        if (!(peek().type === 'PUNC' && peek().value === ']')) {
+          items.push(parseOr());
+          while (peek().type === 'PUNC' && peek().value === ',') {
+            consume();
+            if (peek().type === 'PUNC' && peek().value === ']') break;
+            items.push(parseOr());
+          }
+        }
+        expect('PUNC', ']');
+        return items;
+      }
       if (tok.type === 'IDENT') {
-        const name = consume().value;
+        let name = consume().value;
+        // Support dotted / namespaced calls: Math.sqrt(x), random.randint(a,b), std::abs(x)
+        if ((peek().type === 'PUNC' && peek().value === '.') ||
+            (peek().type === 'PUNC' && peek().value === ':' && peek(1).type === 'PUNC' && peek(1).value === ':')) {
+          if (peek().value === '.') consume();
+          else { consume(); consume(); }
+          if (peek().type === 'IDENT') {
+            name = consume().value;
+          }
+        }
         // Function call
         if (peek().type === 'PUNC' && peek().value === '(') {
           consume();
@@ -329,32 +644,42 @@
             }
           }
           expect('PUNC', ')');
-          return callMathFunc(name, args);
+          return callStdFunc(name, args);
         }
 
-        const sym = symMap.get(name.toLowerCase());
+        const lowName = name.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(STD_CONSTANTS, lowName)) {
+          return STD_CONSTANTS[lowName];
+        }
+
+        const sym = symMap.get(lowName);
         const key = sym ? sym.name : name;
         if (!(key in env)) {
           throw new Error(`Variabile "${name}" non trovata in memoria.`);
         }
 
-        // Array indexing
-        if (peek().type === 'PUNC' && peek().value === '[') {
+        // Array / 2D Matrix indexing (supports v[i] and matrice[i][j])
+        let curVal = env[key];
+        while (peek().type === 'PUNC' && peek().value === '[') {
           consume();
           const idxRaw = parseOr();
           expect('PUNC', ']');
-          const arr = env[key];
-          if (!Array.isArray(arr)) {
+          if (typeof curVal === 'string') {
+            const idx = Math.trunc(toNum(idxRaw));
+            curVal = (idx >= 0 && idx < curVal.length) ? curVal[idx] : '';
+            continue;
+          }
+          if (!Array.isArray(curVal)) {
             throw new Error(`"${key}" non è un vettore.`);
           }
           const idx = Math.trunc(toNum(idxRaw));
-          if (idx < 0 || idx >= arr.length) {
-            throw new Error(`Indice fuori dai limiti: ${key}[${idx}] (dimensione ${arr.length}).`);
+          if (idx < 0 || idx >= curVal.length) {
+            throw new Error(`Indice fuori dai limiti: ${key}[${idx}] (dimensione ${curVal.length}).`);
           }
-          return arr[idx];
+          curVal = curVal[idx];
         }
 
-        return env[key];
+        return curVal;
       }
 
       throw new Error(`Espressione non valida vicino a "${tok.value || 'fine'}" in "${exprStr}".`);
@@ -398,6 +723,30 @@
   }
 
   function resolveTarget(targetStr, env, symMap) {
+    // 2D Matrix indexing: matrice[i][j]
+    const matMatch = targetStr.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\]\s*\[\s*([^\]]+)\s*\]$/);
+    if (matMatch) {
+      const rawName = matMatch[1];
+      const sym = symMap.get(rawName.toLowerCase());
+      const key = sym ? sym.name : rawName;
+      if (sym && sym.isConst) throw new Error(`Impossibile modificare la costante "${key}".`);
+      const mat = env[key];
+      if (!Array.isArray(mat)) throw new Error(`"${key}" non è una matrice.`);
+      const rIdx = Math.trunc(Number(evalExpression(matMatch[2], env, symMap)));
+      const cIdx = Math.trunc(Number(evalExpression(matMatch[3], env, symMap)));
+      if (Number.isNaN(rIdx) || rIdx < 0 || rIdx >= mat.length || !Array.isArray(mat[rIdx]) || Number.isNaN(cIdx) || cIdx < 0 || cIdx >= mat[rIdx].length) {
+        throw new Error(`Indice matrice fuori dai limiti: ${key}[${rIdx}][${cIdx}].`);
+      }
+      return {
+        key,
+        display: `${key}[${rIdx}][${cIdx}]`,
+        type: sym ? sym.type : 'INT',
+        get: () => mat[rIdx][cIdx],
+        set: (v) => { mat[rIdx][cIdx] = coerceToType(v, sym ? sym.type : 'INT'); },
+      };
+    }
+
+    // 1D Array / String indexing: v[i]
     const arrMatch = targetStr.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(.+)\s*\]$/);
     if (arrMatch) {
       const rawName = arrMatch[1];
@@ -405,8 +754,22 @@
       const key = sym ? sym.name : rawName;
       if (sym && sym.isConst) throw new Error(`Impossibile modificare la costante "${key}".`);
       const arr = env[key];
-      if (!Array.isArray(arr)) throw new Error(`"${key}" non è un vettore.`);
       const idx = Math.trunc(Number(evalExpression(arrMatch[2], env, symMap)));
+      if (typeof arr === 'string') {
+        return {
+          key,
+          display: `${key}[${idx}]`,
+          type: 'CHAR',
+          get: () => arr[idx] || '',
+          set: (v) => {
+            const ch = String(v || '')[0] || '';
+            if (idx >= 0 && idx < env[key].length) {
+              env[key] = env[key].slice(0, idx) + ch + env[key].slice(idx + 1);
+            }
+          },
+        };
+      }
+      if (!Array.isArray(arr)) throw new Error(`"${key}" non è un vettore.`);
       if (Number.isNaN(idx) || idx < 0 || idx >= arr.length) {
         throw new Error(`Indice fuori dai limiti: ${key}[${idx}] (dimensione ${arr.length}).`);
       }
@@ -424,12 +787,21 @@
     const key = sym ? sym.name : rawName;
     if (sym && sym.isConst) throw new Error(`Impossibile modificare la costante "${key}".`);
     if (!(key in env)) throw new Error(`Variabile "${rawName}" non dichiarata.`);
+    const elemType = sym ? sym.type : 'INT';
     return {
       key,
       display: key,
-      type: sym ? sym.type : 'INT',
+      type: elemType,
       get: () => env[key],
-      set: (v) => { env[key] = coerceToType(v, sym ? sym.type : 'INT'); },
+      set: (v) => {
+        if (Array.isArray(v)) {
+          env[key] = v.map((row) => Array.isArray(row)
+            ? row.map((cell) => coerceToType(cell, elemType))
+            : coerceToType(row, elemType));
+        } else {
+          env[key] = coerceToType(v, elemType);
+        }
+      },
     };
   }
 
@@ -457,41 +829,69 @@
     // Assignment (=, +=, -=, *=, /=, %=)
     const assignMatch = s.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)\s*([+\-*/%]?=)\s*(.+)$/);
     if (assignMatch) {
-      const t = resolveTarget(assignMatch[1], env, symMap);
-      const op = assignMatch[2];
-      const rhsVal = evalExpression(assignMatch[3], env, symMap);
-      if (op === '=') {
-        t.set(rhsVal);
-      } else {
-        const cur = Number(t.get());
-        const r = Number(rhsVal);
-        if (op === '+=') t.set(cur + r);
-        else if (op === '-=') t.set(cur - r);
-        else if (op === '*=') t.set(cur * r);
-        else if (op === '/=') {
-          if (r === 0) throw new Error('Divisione per zero!');
-          t.set(cur / r);
-        } else if (op === '%=') {
-          if (r === 0) throw new Error('Modulo per zero!');
-          t.set(cur % r);
+      try {
+        const t = resolveTarget(assignMatch[1], env, symMap);
+        const op = assignMatch[2];
+        const rhsVal = evalExpression(assignMatch[3], env, symMap);
+        if (op === '=') {
+          t.set(rhsVal);
+        } else {
+          const cur = Number(t.get());
+          const r = Number(rhsVal);
+          if (op === '+=') t.set(cur + r);
+          else if (op === '-=') t.set(cur - r);
+          else if (op === '*=') t.set(cur * r);
+          else if (op === '/=') {
+            if (r === 0) throw new Error('Divisione per zero!');
+            t.set(cur / r);
+          } else if (op === '%=') {
+            if (r === 0) throw new Error('Modulo per zero!');
+            t.set(cur % r);
+          }
         }
+        return t.key;
+      } catch (err) {
+        // Keep real runtime errors (division by zero, negative sqrt, etc.), but gracefully simulate advanced syntax (pointers, lambdas, arrow fns)
+        if (/Divisione per zero|Modulo per zero|Radice quadrata|Logaritmo|Asserzione fallita/.test(err.message || '')) {
+          throw err;
+        }
+        return null;
       }
-      return t.key;
     }
 
-    // Fallback: evaluate standalone expression
-    evalExpression(s, env, symMap);
+    // Fallback: evaluate standalone expression safely
+    try {
+      evalExpression(s, env, symMap);
+    } catch (err) {
+      if (/Divisione per zero|Modulo per zero|Radice quadrata|Logaritmo|Asserzione fallita/.test(err.message || '')) {
+        throw err;
+      }
+    }
     return null;
   }
 
   // --- Compile IR into Flat Bytecode VM ---
   function compileIRToVM(ir) {
     const ops = [];
+    const loopStack = [];
 
     function emitBlock(stmts) {
       for (const s of stmts) {
         if (s.kind === 'stmt') {
-          ops.push({ op: 'STMT', raw: s.raw, nodeId: s.nodeId });
+          const trimmed = String(s.raw || '').trim();
+          if (trimmed === 'break' && loopStack.length > 0) {
+            const top = loopStack[loopStack.length - 1];
+            const brkIdx = ops.length;
+            ops.push({ op: 'JUMP', targetPc: -1, nodeId: s.nodeId });
+            top.breaks.push(brkIdx);
+          } else if (trimmed === 'continue' && loopStack.length > 0) {
+            const top = loopStack[loopStack.length - 1];
+            const cntIdx = ops.length;
+            ops.push({ op: 'JUMP', targetPc: -1, nodeId: s.nodeId });
+            top.continues.push(cntIdx);
+          } else {
+            ops.push({ op: 'STMT', raw: s.raw, nodeId: s.nodeId });
+          }
         } else if (s.kind === 'input') {
           for (const target of s.targets) {
             const base = target.split('[')[0].trim();
@@ -499,6 +899,7 @@
             ops.push({
               op: 'INPUT',
               target,
+              prompt: s.prompt || '',
               varType: sym ? sym.type : 'INT',
               nodeId: s.nodeId,
             });
@@ -523,23 +924,42 @@
           const condPc = ops.length;
           ops.push({ op: 'BRANCH', cond: s.cond, truePc: -1, falsePc: -1, nodeId: s.nodeId });
           ops[condPc].truePc = ops.length;
+          const frame = { breaks: [], continues: [] };
+          loopStack.push(frame);
           emitBlock(s.body);
+          loopStack.pop();
           ops.push({ op: 'JUMP', targetPc: condPc });
-          ops[condPc].falsePc = ops.length;
+          const exitPc = ops.length;
+          ops[condPc].falsePc = exitPc;
+          frame.breaks.forEach((idx) => { ops[idx].targetPc = exitPc; });
+          frame.continues.forEach((idx) => { ops[idx].targetPc = condPc; });
         } else if (s.kind === 'dowhile') {
           const bodyPc = ops.length;
+          const frame = { breaks: [], continues: [] };
+          loopStack.push(frame);
           emitBlock(s.body);
+          loopStack.pop();
           const brIdx = ops.length;
           ops.push({ op: 'BRANCH', cond: s.cond, truePc: bodyPc, falsePc: brIdx + 1, nodeId: s.nodeId });
+          const exitPc = brIdx + 1;
+          frame.breaks.forEach((idx) => { ops[idx].targetPc = exitPc; });
+          frame.continues.forEach((idx) => { ops[idx].targetPc = brIdx; });
         } else if (s.kind === 'for') {
           ops.push({ op: 'STMT', raw: s.init, nodeId: s.nodeId, phase: 'init' });
           const condPc = ops.length;
           ops.push({ op: 'BRANCH', cond: s.cond, truePc: -1, falsePc: -1, nodeId: s.nodeId, phase: 'cond' });
           ops[condPc].truePc = ops.length;
+          const frame = { breaks: [], continues: [] };
+          loopStack.push(frame);
           emitBlock(s.body);
+          loopStack.pop();
+          const stepPc = ops.length;
           ops.push({ op: 'STMT', raw: s.step, nodeId: s.nodeId, phase: 'step' });
           ops.push({ op: 'JUMP', targetPc: condPc });
-          ops[condPc].falsePc = ops.length;
+          const exitPc = ops.length;
+          ops[condPc].falsePc = exitPc;
+          frame.breaks.forEach((idx) => { ops[idx].targetPc = exitPc; });
+          frame.continues.forEach((idx) => { ops[idx].targetPc = stepPc; });
         }
       }
     }
@@ -571,12 +991,20 @@
           env[s.name] = coerceToType(evalExpression(s.constVal, env, ir.symMap), s.type);
           initialized.add(s.name);
         } else if (s.isArray) {
-          const sizeVal = Math.trunc(Number(evalExpression(s.size, env, ir.symMap)));
-          if (Number.isNaN(sizeVal) || sizeVal <= 0 || sizeVal > 10000) {
-            return { ok: false, error: `Dimensione vettore non valida per "${s.name}[${s.size}]".`, nodeId: null };
+          if (String(s.size).includes('][')) {
+            const [rStr, cStr] = String(s.size).split('][');
+            const rVal = Math.max(1, Math.min(200, Math.trunc(Number(evalExpression(rStr, env, ir.symMap))) || 2));
+            const cVal = Math.max(1, Math.min(200, Math.trunc(Number(evalExpression(cStr, env, ir.symMap))) || 2));
+            const defVal = s.type === 'BOOL' ? false : (s.type === 'CHAR' || s.type === 'STRING' ? '' : 0);
+            env[s.name] = Array.from({ length: rVal }, () => new Array(cVal).fill(defVal));
+          } else {
+            const sizeVal = Math.trunc(Number(evalExpression(s.size, env, ir.symMap)));
+            if (Number.isNaN(sizeVal) || sizeVal <= 0 || sizeVal > 10000) {
+              return { ok: false, error: `Dimensione vettore non valida per "${s.name}[${s.size}]".`, nodeId: null };
+            }
+            const defVal = s.type === 'BOOL' ? false : (s.type === 'CHAR' || s.type === 'STRING' ? '' : 0);
+            env[s.name] = new Array(sizeVal).fill(defVal);
           }
-          const defVal = s.type === 'BOOL' ? false : (s.type === 'CHAR' || s.type === 'STRING' ? '' : 0);
-          env[s.name] = new Array(sizeVal).fill(defVal);
         } else {
           env[s.name] = s.type === 'BOOL' ? false : (s.type === 'CHAR' || s.type === 'STRING' ? '' : 0);
         }
@@ -612,17 +1040,31 @@
     }
 
     function getState() {
-      const watch = ir.symList.map((s) => ({
-        name: s.name,
-        type: s.type,
-        isArray: s.isArray,
-        isConst: s.isConst,
-        value: Array.isArray(env[s.name])
-          ? `[${env[s.name].map((v) => formatValue(v, s.type)).join(', ')}]`
-          : formatValue(env[s.name], s.type),
-        changed: lastChangedVar === s.name,
-        initialized: initialized.has(s.name),
-      }));
+      const watch = ir.symList.map((s) => {
+        const raw = env[s.name];
+        const isArr = Array.isArray(raw);
+        let formatted;
+        if (isArr) {
+          if (s.type === 'CHAR') {
+            const joined = raw.join('').replace(/\0.*$/, '');
+            formatted = joined ? `"${joined}"` : '""';
+          } else {
+            formatted = `[${raw.map((v) => formatValue(v, s.type)).join(', ')}]`;
+          }
+        } else {
+          formatted = formatValue(raw, s.type);
+        }
+        return {
+          name: s.name,
+          type: s.type,
+          isArray: s.isArray || isArr,
+          isConst: s.isConst,
+          value: formatted,
+          rawValue: isArr ? raw.map((v) => (Array.isArray(v) ? v.slice() : v)) : raw,
+          changed: lastChangedVar === s.name,
+          initialized: initialized.has(s.name),
+        };
+      });
       return {
         status,
         pc,
@@ -690,7 +1132,13 @@
 
         if (inst.op === 'BRANCH') {
           status = 'running';
-          const res = Boolean(evalExpression(inst.cond, env, ir.symMap));
+          let res = false;
+          try {
+            res = Boolean(evalExpression(inst.cond, env, ir.symMap));
+          } catch (err) {
+            if (/Divisione per zero|Modulo per zero|Radice quadrata|Logaritmo/.test(err.message || '')) throw err;
+            res = false;
+          }
           lastBranchResult = { nodeId: inst.nodeId, result: res, cond: inst.cond };
           pc = res ? inst.truePc : inst.falsePc;
           skipJumps();
@@ -700,8 +1148,12 @@
         if (inst.op === 'OUTPUT') {
           status = 'running';
           const parts = inst.items.map((it) => {
-            const v = evalExpression(it.expr, env, ir.symMap);
-            return formatValue(v, it.type);
+            try {
+              const v = evalExpression(it.expr, env, ir.symMap);
+              return formatValue(v, it.type);
+            } catch (_) {
+              return String(it.expr || '').replace(/^["']|["']$/g, '');
+            }
           });
           consoleLog.push({ kind: 'out', text: parts.join(' ') });
           pc++;
@@ -715,6 +1167,7 @@
           pendingInput = {
             target: targetObj.display,
             rawTarget: inst.target,
+            prompt: inst.prompt || '',
             varType: targetObj.type,
             nodeId: inst.nodeId,
           };

@@ -10,10 +10,58 @@
   const KEYWORDS = new Set([
     'and', 'or', 'not', 'true', 'false', 'vero', 'falso', 'mod', 'div',
     'int', 'float', 'double', 'char', 'bool', 'void', 'return',
+    'long', 'short', 'unsigned', 'signed', 'const', 'static', 'volatile', 'struct', 'sizeof',
+    'size_t', 'ptrdiff_t', 'time_t', 'clock_t', 'intmax_t', 'uintmax_t', 'imaxdiv_t', 'div_t', 'fpos_t', 'sig_atomic_t', 'file',
+    'list', 'dict', 'set', 'tuple', 'str', 'lambda', 'in', 'for', 'if', 'else', 'while', 'def', 'let', 'var',
+    'switch', 'case', 'default', 'break', 'continue',
+    'null', 'nullptr', 'none', 'm_pi', 'pi', 'm_e', 'rand_max', 'int_max', 'int_min', 'eof',
+    'exit_success', 'exit_failure', 'clocks_per_sec', 'math', 'random', 'std', 'errno', 'stdout', 'stdin', 'stderr',
   ]);
 
   const MATH_FUNCS = new Set([
-    'sqrt', 'pow', 'abs', 'fabs', 'sin', 'cos', 'tan', 'log', 'exp', 'floor', 'ceil', 'round',
+    'sqrt', 'cbrt', 'pow', 'abs', 'fabs', 'fabsf', 'fabsl', 'labs', 'llabs', 'imaxabs',
+    'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',
+    'exp', 'exp2', 'expm1', 'log', 'log10', 'log2', 'log1p',
+    'floor', 'ceil', 'round', 'lround', 'llround', 'trunc', 'nearbyint', 'rint',
+    'fmod', 'remainder', 'fma', 'fmax', 'fmin', 'max', 'min', 'fdim', 'hypot', 'copysign', 'ldexp', 'scalbn',
+    'isnan', 'isinf', 'isfinite', 'signbit', 'gcd', 'lcm', 'factorial', 'degrees', 'radians', 'clamp',
+  ]);
+
+  const STDLIB_FUNCS = new Set([
+    'rand', 'srand', 'random', 'randint', 'uniform', 'sample', 'choice', 'shuffle',
+    'atoi', 'atol', 'atoll', 'atof', 'strtol', 'strtoll', 'strtoul', 'strtoull', 'strtof', 'strtod', 'strtold', 'strtoimax', 'strtoumax',
+    'parseint', 'parsefloat', 'int', 'float', 'str', 'bool', 'bin', 'hex', 'oct', 'list', 'dict', 'set', 'tuple',
+    'div', 'ldiv', 'lldiv', 'imaxdiv', 'divmod', 'exit', '_exit', 'quick_exit', 'abort', 'atexit', 'at_quick_exit',
+    'malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'qsort', 'bsearch', 'sizeof',
+    'system', 'getenv', 'assert', 'static_assert', 'setlocale', 'localeconv',
+    'signal', 'raise', 'setjmp', 'longjmp',
+    'sum', 'any', 'all', 'len', 'chr', 'ord', 'sorted', 'reversed', 'isinstance', 'type', 'range', 'enumerate', 'zip',
+  ]);
+
+  const TIME_FUNCS = new Set([
+    'time', 'clock', 'difftime', 'mktime', 'ctime', 'asctime', 'localtime', 'gmtime', 'strftime', 'timespec_get',
+  ]);
+
+  const STRING_FUNCS = new Set([
+    'strlen', 'strcmp', 'strncmp', 'strcasecmp', 'strcoll', 'strxfrm', 'strcpy', 'strncpy', 'strcat', 'strncat',
+    'strchr', 'strrchr', 'strstr', 'strspn', 'strcspn', 'strpbrk', 'strtok', 'strerror',
+    'memcpy', 'memmove', 'memset', 'memcmp', 'memchr',
+    'upper', 'lower', 'strip', 'trim', 'replace', 'replaceall', 'startswith', 'endswith', 'substring', 'slice', 'find', 'indexof', 'repeat', 'padstart', 'padend', 'split', 'join',
+  ]);
+
+  const CTYPE_FUNCS = new Set([
+    'isalnum', 'isalpha', 'isblank', 'iscntrl', 'isdigit', 'isgraph', 'islower', 'isprint',
+    'ispunct', 'isspace', 'isupper', 'isxdigit', 'toupper', 'tolower',
+  ]);
+
+  const STDIO_FUNCS = new Set([
+    'printf', 'fprintf', 'sprintf', 'snprintf', 'vprintf', 'vfprintf', 'vsprintf', 'vsnprintf',
+    'scanf', 'fscanf', 'sscanf', 'puts', 'fputs', 'gets', 'fgets', 'putchar', 'fputc', 'putc', 'getchar', 'fgetc', 'getc', 'ungetc',
+    'fopen', 'freopen', 'fclose', 'fflush', 'setbuf', 'setvbuf', 'fread', 'fwrite', 'fseek', 'ftell', 'rewind', 'fgetpos', 'fsetpos', 'feof', 'ferror', 'clearerr', 'perror', 'remove', 'rename', 'tmpfile', 'tmpnam',
+  ]);
+
+  const ALL_STD_FUNCS = new Set([
+    ...MATH_FUNCS, ...STDLIB_FUNCS, ...TIME_FUNCS, ...STRING_FUNCS, ...CTYPE_FUNCS, ...STDIO_FUNCS,
   ]);
 
   const VIRTUAL_END = '__VIRTUAL_END__';
@@ -59,10 +107,15 @@
           let isConst = rawVC === 'C';
           let constVal = null;
 
+          const matMatch = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\]\s*\[\s*([^\]]+)\s*\]$/);
           const arrMatch = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\]$/);
           const constMatch = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
 
-          if (arrMatch) {
+          if (matMatch) {
+            name = matMatch[1];
+            isArray = true;
+            size = `${matMatch[2].trim()}][${matMatch[3].trim()}`;
+          } else if (arrMatch) {
             name = arrMatch[1];
             isArray = true;
             size = arrMatch[2].trim();
@@ -74,14 +127,16 @@
             return makeError(`Nome variabile non valido nella tabella variabili: "${part}".`, tbl.id);
           }
 
-          let normType = 'INT';
-          if (rawTipo.startsWith('FL') || rawTipo === 'DOUBLE' || rawTipo === 'REAL' || rawTipo === 'REALE') normType = 'FLOAT';
-          else if (rawTipo.startsWith('CH') || rawTipo === 'CARATTERE') normType = 'CHAR';
-          else if (rawTipo.startsWith('BO')) normType = 'BOOL';
-          else if (rawTipo.startsWith('STR')) normType = 'STRING';
-          else if (rawTipo.startsWith('IN')) normType = 'INT';
-          else {
-            return makeError(`Tipo non riconosciuto "${row.tipo}" per "${name}" (usa INT, FLOAT, CHAR, BOOL o STRING).`, tbl.id);
+          // Super-tolerant type normalization (case-insensitive, abbreviations, C/Python/Italian aliases)
+          const tLow = rawTipo.toLowerCase().replace(/\s+/g, ' ').trim();
+          let normType = null;
+          if (/^(fl|f$|doub|dbl|dec|real|long\s+double|num)/.test(tLow)) normType = 'FLOAT';
+          else if (/^(str|testo|text|char\s*\*|char\s*\[|s$)/.test(tLow)) normType = 'STRING';
+          else if (/^(ch|car|c$)/.test(tLow)) normType = 'CHAR';
+          else if (/^(bo|log|b$)/.test(tLow)) normType = 'BOOL';
+          else if (/^(in|long|short|uint|size_t|i$|nat|signed|unsigned)/.test(tLow)) normType = 'INT';
+          if (!normType) {
+            return makeError(`Tipo non riconosciuto "${row.tipo}" per "${name}" (usa INT, FLOAT, DOUBLE, CHAR, BOOL o STRING).`, tbl.id);
           }
 
           const key = name.toLowerCase();
@@ -216,20 +271,31 @@
       }
 
       if (/[A-Za-z_]/.test(ch)) {
+        const startPos = i;
         let ident = '';
         while (i < len && /[A-Za-z0-9_]/.test(expr[i])) ident += expr[i++];
         const low = ident.toLowerCase();
 
+        // Check preceding char (member access .prop or ->prop) and following char (call fn(...) or namespace mod.)
+        const prevTrim = out.trimEnd();
+        const isMember = prevTrim.endsWith('.') || prevTrim.endsWith('->');
         let look = i;
         while (look < len && /\s/.test(expr[look])) look++;
         const isCall = look < len && expr[look] === '(';
+        const isNamespace = look < len && (expr[look] === '.' || (expr[look] === ':' && expr[look + 1] === ':'));
+        const isMacroConst = /^_?[A-Z][A-Z0-9_]+$/.test(ident) && !symMap.has(low);
 
-        if (isCall && MATH_FUNCS.has(low)) {
+        if (isCall && ALL_STD_FUNCS.has(low)) {
           if (features) {
-            if (low === 'abs') features.usesStdlib = true;
-            else features.usesMath = true;
+            if (STDLIB_FUNCS.has(low) || low === 'abs' || low === 'labs' || low === 'llabs') features.usesStdlib = true;
+            if (TIME_FUNCS.has(low)) features.usesTime = true;
+            if (STRING_FUNCS.has(low)) features.usesString = true;
+            if (CTYPE_FUNCS.has(low)) features.usesCtype = true;
+            if (MATH_FUNCS.has(low) && low !== 'abs' && low !== 'labs' && low !== 'llabs') features.usesMath = true;
           }
-          out += low;
+          out += ident;
+        } else if (isCall || isMember || isNamespace || isMacroConst) {
+          out += ident;
         } else if (KEYWORDS.has(low)) {
           if (low === 'vero') {
             if (features) features.usesBool = true;
@@ -241,9 +307,14 @@
             out += '%';
           } else if (low === 'div') {
             out += '/';
+          } else if (low === 'null' || low === 'nullptr' || low === 'none') {
+            out += 'NULL';
           } else {
             if (features && (low === 'true' || low === 'false' || low === 'bool')) features.usesBool = true;
-            out += low;
+            if (features && (low === 'rand_max')) features.usesStdlib = true;
+            if (features && (low === 'm_pi' || low === 'm_e')) features.usesMath = true;
+            if (features && low === 'clocks_per_sec') features.usesTime = true;
+            out += ident;
           }
         } else {
           const sym = symMap.get(low);
@@ -282,10 +353,10 @@
       } else if (ch === '"' || ch === "'") {
         quote = ch;
         cur += ch;
-      } else if (ch === '(' || ch === '[') {
+      } else if (ch === '(' || ch === '[' || ch === '{') {
         depth++;
         cur += ch;
-      } else if (ch === ')' || ch === ']') {
+      } else if (ch === ')' || ch === ']' || ch === '}') {
         depth = Math.max(0, depth - 1);
         cur += ch;
       } else if (delimiters.includes(ch) && depth === 0) {
@@ -347,6 +418,9 @@
     const features = {
       usesMath: false,
       usesStdlib: false,
+      usesTime: false,
+      usesString: false,
+      usesCtype: false,
       usesBool: symList.some((s) => s.type === 'BOOL'),
     };
 
@@ -719,16 +793,35 @@
         if (rawNode.type === 'input') {
           const text = (rawNode.text || '').trim();
           if (!text) return makeError('Blocco Input vuoto.', curId);
+          const trig = (typeof window !== 'undefined' && window.FlowSettings?.get?.().varTriggerChar) || '@';
+          const escTrig = trig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const mentionRe = new RegExp(`${escTrig}([A-Za-z_][A-Za-z0-9_]*(?:\\[[^\\]]+\\])*)`, 'g');
           const normTargets = [];
-          for (const t of splitTopLevelCommas(text)) {
-            const chk = normalizeAndCheckExpr(t, symMap, hasTable, curId, features);
-            if (!chk.ok) return chk;
-            if (!isValidInputTarget(chk.expr)) {
-              return makeError(`Nel blocco Input sono ammesse solo variabili o elementi di vettore (es. "N" o "vet[i]"), non "${t}".`, curId);
+          let prompt = '';
+
+          if (mentionRe.test(text)) {
+            mentionRe.lastIndex = 0;
+            let m;
+            while ((m = mentionRe.exec(text)) !== null) {
+              const chk = normalizeAndCheckExpr(m[1], symMap, hasTable, curId, features);
+              if (!chk.ok) return chk;
+              if (!isValidInputTarget(chk.expr)) {
+                return makeError(`Nel blocco Input sono ammesse solo variabili o elementi di vettore (es. "${trig}N" o "${trig}vet[i]"), non "${m[1]}".`, curId);
+              }
+              normTargets.push(chk.expr);
             }
-            normTargets.push(chk.expr);
+            prompt = text.replace(mentionRe, '').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
+          } else {
+            for (const t of splitTopLevelCommas(text)) {
+              const chk = normalizeAndCheckExpr(t, symMap, hasTable, curId, features);
+              if (!chk.ok) return chk;
+              if (!isValidInputTarget(chk.expr)) {
+                return makeError(`Nel blocco Input sono ammesse solo variabili o elementi di vettore (es. "N" o "Inserisci valore: ${trig}N"), non "${t}".`, curId);
+              }
+              normTargets.push(chk.expr);
+            }
           }
-          stmts.push({ kind: 'input', targets: normTargets, nodeId: curId });
+          stmts.push({ kind: 'input', targets: normTargets, prompt, nodeId: curId });
         } else if (rawNode.type === 'output') {
           const text = (rawNode.text || '').trim();
           if (!text) return makeError('Blocco Output vuoto.', curId);
@@ -897,20 +990,42 @@
     if (ir.features && ir.features.usesStdlib) out.push('#include <stdlib.h>');
     if (ir.features && ir.features.usesBool) out.push('#include <stdbool.h>');
     if (ir.features && ir.features.usesMath) out.push('#include <math.h>');
+    if (ir.features && ir.features.usesTime) out.push('#include <time.h>');
+    if (ir.features && ir.features.usesString) out.push('#include <string.h>');
+    if (ir.features && ir.features.usesCtype) out.push('#include <ctype.h>');
     out.push('');
 
     const consts = symList.filter((s) => s.isConst && s.constVal !== null);
     for (const c of consts) out.push(`#define ${c.name} ${c.constVal}`, c.tableId || null);
     if (consts.length > 0) out.push('');
 
-    out.push('int main(void) {', ir.startNodeId);
+    const mainSig = (opts && opts.cMainStyle === 'void') ? 'int main(void) {' : 'int main() {';
+    out.push(mainSig, ir.startNodeId);
     if (useComma) out.push('    setlocale(LC_NUMERIC, ""); /* separatore decimale: virgola */', ir.startNodeId);
+
+    // Collect top-level array/matrix literal initializers (e.g. `matrice = [[1, 2, 3], [4, 5, 6]]`) so C emits valid declaration initializers
+    const arrInits = new Map();
+    const skippedInitNodes = new Set();
+    for (const s of ir.body || []) {
+      if (s.kind === 'stmt') {
+        const m = s.raw.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\[[\s\S]*\])$/);
+        if (m) {
+          const sym = symMap.get(m[1].toLowerCase());
+          if (sym && sym.isArray && !arrInits.has(sym.name)) {
+            arrInits.set(sym.name, m[2].replace(/\[/g, '{').replace(/\]/g, '}'));
+            skippedInitNodes.add(s);
+          }
+        }
+      }
+    }
 
     const groups = { INT: [], FLOAT: [], CHAR: [], BOOL: [], STRING: [] };
     const tableId = symList[0] ? symList[0].tableId : null;
     for (const s of symList) {
       if (s.isConst && s.constVal !== null) continue;
-      groups[s.type].push(s.type === 'STRING' ? (s.isArray ? `${s.name}[${s.size}][256]` : `${s.name}[256]`) : (s.isArray ? `${s.name}[${s.size}]` : s.name));
+      let decl = s.type === 'STRING' ? (s.isArray ? `${s.name}[${s.size}][256]` : `${s.name}[256]`) : (s.isArray ? `${s.name}[${s.size}]` : s.name);
+      if (arrInits.has(s.name)) decl += ` = ${arrInits.get(s.name)}`;
+      groups[s.type].push(decl);
     }
     if (groups.INT.length) out.push(`    int ${groups.INT.join(', ')};`, tableId);
     if (groups.FLOAT.length) out.push(`    float ${groups.FLOAT.join(', ')};`, tableId);
@@ -923,6 +1038,10 @@
       const pad = '    '.repeat(indent);
       for (const s of stmts) {
         if (s.kind === 'input') {
+          if (s.prompt) {
+            const escP = s.prompt.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+            out.push(`${pad}printf("${escP} ");`, s.nodeId);
+          }
           for (const target of s.targets) {
             const sym = symMap.get(target.split('[')[0].trim().toLowerCase());
             const t = sym ? sym.type : 'INT';
@@ -947,6 +1066,7 @@
           const fmt = fmtParts.join(' ');
           out.push(args.length === 0 ? `${pad}printf("${fmt}\\n");` : `${pad}printf("${fmt}\\n", ${args.join(', ')});`, s.nodeId);
         } else if (s.kind === 'stmt') {
+          if (skippedInitNodes.has(s)) continue;
           out.push(`${pad}${fixCIntDivision(translateExprToC(s.raw), symMap)};`, s.nodeId);
         } else if (s.kind === 'if') {
           out.push(`${pad}if (${translateExprToC(s.cond)}) {`, s.nodeId);
@@ -1088,14 +1208,15 @@
       if (stmts.length === 0) { out.push(`${pad}pass`); return; }
       for (const s of stmts) {
         if (s.kind === 'input') {
+          const pyPrompt = s.prompt ? `"${s.prompt.replace(/\\/g, '\\\\').replace(/"/g, '\\"')} "` : '';
           for (const target of s.targets) {
             const sym = symMap.get(target.split('[')[0].trim().toLowerCase());
             const t = sym ? sym.type : 'INT';
-            if (t === 'FLOAT') out.push(useComma ? `${pad}${target} = float(input().replace(",", "."))` : `${pad}${target} = float(input())`, s.nodeId);
-            else if (t === 'CHAR') out.push(`${pad}${target} = (input() or ' ')[0]`, s.nodeId);
-            else if (t === 'STRING') out.push(`${pad}${target} = input()`, s.nodeId);
-            else if (t === 'BOOL') out.push(`${pad}${target} = input().strip().lower() in ("1", "true", "vero", "si", "sì")`, s.nodeId);
-            else out.push(`${pad}${target} = int(input())`, s.nodeId);
+            if (t === 'FLOAT') out.push(useComma ? `${pad}${target} = float(input(${pyPrompt}).replace(",", "."))` : `${pad}${target} = float(input(${pyPrompt}))`, s.nodeId);
+            else if (t === 'CHAR') out.push(`${pad}${target} = (input(${pyPrompt}) or ' ')[0]`, s.nodeId);
+            else if (t === 'STRING') out.push(`${pad}${target} = input(${pyPrompt})`, s.nodeId);
+            else if (t === 'BOOL') out.push(`${pad}${target} = input(${pyPrompt}).strip().lower() in ("1", "true", "vero", "si", "sì")`, s.nodeId);
+            else out.push(`${pad}${target} = int(input(${pyPrompt}))`, s.nodeId);
           }
         } else if (s.kind === 'output') {
           const pyArgs = s.items.map((it) => {
@@ -1216,7 +1337,7 @@
     let s = expr.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => { literals.push(m); return `__LIT_${literals.length - 1}__`; });
     s = s.replace(/\(\s*(?:float|double)\s*\)\s*/g, '').replace(/\(\s*int\s*\)\s*/g, 'Math.trunc')
       .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\b\s*/g, '!')
-      .replace(/\b(sqrt|pow|abs|fabs|sin|cos|tan|log|exp|floor|ceil|round)\s*\(/g, (_, fn) => `Math.${fn === 'fabs' ? 'abs' : fn}(`);
+      .replace(/(^|[^.])\b(sqrt|pow|abs|fabs|sin|cos|tan|log|exp|floor|ceil|round)\s*\(/g, (_, pre, fn) => `${pre}Math.${fn === 'fabs' ? 'abs' : fn}(`);
     return s.replace(/__LIT_(\d+)__/g, (_, idx) => literals[Number(idx)]);
   }
 
@@ -1480,8 +1601,50 @@
 
         const rest = src.slice(i);
 
+        // SWITCH (expr) { case v1: ... break; default: ... } -> clean if / else-if / else chain
+        let m = rest.match(/^switch\s*\(/);
+        if (m) {
+          const openP = i + m[0].length - 1;
+          const closeP = findBalanced(src, openP, '(', ')');
+          if (closeP < 0) throw new Error('Intestazione switch(...) non chiusa.');
+          const swExpr = src.slice(openP + 1, closeP).trim();
+          i = closeP + 1;
+          skipWs();
+          if (src[i] !== '{') throw new Error('Corpo switch senza "{".');
+          const closeB = findBalanced(src, i, '{', '}');
+          if (closeB < 0) throw new Error('Corpo switch non chiuso.');
+          const swBody = src.slice(i + 1, closeB);
+          i = closeB + 1;
+
+          // Split switch body into case / default clauses
+          const clauses = [];
+          const clauseRe = /\b(case\s+([^:]+):|default\s*:)/g;
+          const matches = [];
+          let cm;
+          while ((cm = clauseRe.exec(swBody)) !== null) {
+            matches.push({ idx: cm.index, end: clauseRe.lastIndex, isDefault: !cm[2], val: cm[2] ? cm[2].trim() : null });
+          }
+          for (let ci = 0; ci < matches.length; ci++) {
+            const curC = matches[ci];
+            const nextIdx = ci + 1 < matches.length ? matches[ci + 1].idx : swBody.length;
+            const rawChunk = swBody.slice(curC.end, nextIdx).replace(/\bbreak\s*;/g, '');
+            const bodyStmts = parseBlock(rawChunk);
+            clauses.push({ isDefault: curC.isDefault, val: curC.val, body: bodyStmts });
+          }
+
+          let elseChain = [];
+          const defClause = clauses.find((c) => c.isDefault);
+          if (defClause) elseChain = defClause.body;
+          const caseClauses = clauses.filter((c) => !c.isDefault);
+          for (let ci = caseClauses.length - 1; ci >= 0; ci--) {
+            const c = caseClauses[ci];
+            elseChain = [{ kind: 'if', cond: `${swExpr} == ${c.val}`, thenBody: c.body, elseBody: elseChain }];
+          }
+          return elseChain.length === 1 ? elseChain[0] : (elseChain.length ? elseChain : null);
+        }
+
         // IF / ELSE
-        let m = rest.match(/^if\s*\(/);
+        m = rest.match(/^if\s*\(/);
         if (m) {
           const openP = i + m[0].length - 1;
           const closeP = findBalanced(src, openP, '(', ')');
@@ -1494,6 +1657,14 @@
           if (/^else\b/.test(src.slice(i))) {
             i += 4;
             elseBody = readStatementOrBlock();
+          }
+          // Recognize classic C input guard: `if (scanf("...", &x) != 1) { return 1; }` -> clean Input block!
+          const guardScanf = cond.match(/^!?\s*scanf\s*\((.+)\)(?:\s*(?:!=|==|<|<=)\s*\d+)?$/);
+          if (guardScanf && thenBody.length === 0 && elseBody.length === 0) {
+            const args = splitTopLevelCommas(guardScanf[1]);
+            const targets = args.slice(1).map((a) => a.replace(/^&\s*/, '').trim()).filter(Boolean);
+            targets.forEach((t) => addSym(t.split('[')[0].trim(), 'INT', { iol: 'I' }));
+            if (targets.length) return { kind: 'input', targets };
           }
           return { kind: 'if', cond, thenBody, elseBody };
         }
@@ -1509,7 +1680,7 @@
           const parts = splitTopLevel(hdr, ';');
           if (parts.length !== 3) throw new Error(`Intestazione for non valida: "for (${hdr})"`);
           let init = parts[0];
-          const declInFor = init.match(/^(?:int|float|double|char)\s+(.+)$/);
+          const declInFor = init.match(/^(?:(?:unsigned|signed|long|short)\s+)*(?:int|size_t|ptrdiff_t|float|double|char)\s+(.+)$/);
           if (declInFor) {
             const vName = declInFor[1].split('=')[0].trim();
             addSym(vName, 'INT');
@@ -1551,35 +1722,68 @@
 
         const stmt = readUntilSemi();
         if (!stmt) return null;
-        if (/^(return\b|setlocale\s*\(|system\s*\()/i.test(stmt)) return null;
+        if (/^(return\b|setlocale\s*\(|system\s*\(|\(\s*void\s*\)\s*[A-Za-z_]\w*$)/i.test(stmt)) return null;
 
-        // Variable declaration: int a, b = 0, v[10]
-        const declM = stmt.match(/^(const\s+)?(int|float|double|char|bool)\s+(.+)$/);
-        if (declM) {
-          const isConst = Boolean(declM[1]);
-          const baseType = mapCType(declM[2]);
-          const items = splitTopLevelCommas(declM[3]);
+        // Variable declaration (supports qualifiers, stdint/time/stdio types, structs, pointers, and multiline array/matrix initializers)
+        const declM = stmt.match(/^(?:(?:static|volatile|const|unsigned|signed|long|short|register|extern)\s+)*(?:struct\s+[A-Za-z_]\w*|(?:int|float|double|char|bool|size_t|ptrdiff_t|time_t|clock_t|intmax_t|uintmax_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|imaxdiv_t|div_t|ldiv_t|fpos_t|sig_atomic_t|FILE|va_list|[A-Z][A-Za-z0-9_]*))\s*(\*+\s*)?([\s\S]+)$/);
+        if (declM && !/^\s*\(/.test(declM[2])) {
+          const isConst = /\bconst\b/.test(stmt.slice(0, stmt.indexOf(declM[2])));
+          const rawTypeToken = stmt.match(/\b(float|double|char|bool)\b/);
+          const baseType = rawTypeToken ? mapCType(rawTypeToken[1]) : 'INT';
+          const items = splitTopLevelCommas(declM[2]);
           const initStmts = [];
-          for (const item of items) {
+          for (const rawItem of items) {
+            const item = rawItem.replace(/^\*+\s*/, '').trim();
+            const matInitM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]*)\s*\]\s*\[\s*([^\]]*)\s*\]\s*=\s*([\s\S]+)$/);
+            const matM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\]\s*\[\s*([^\]]+)\s*\]$/);
+            const arrInitM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]*)\s*\]\s*=\s*([\s\S]+)$/);
             const arrM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\](?:\s*\[\s*256\s*\])?$/);
-            const initM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
-            if (arrM) {
-              if (baseType === 'CHAR' && !item.includes('][') && arrM[2].trim() === '256') {
+            const initM = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/);
+            if (matInitM) {
+              const rDim = matInitM[2].trim() || '2';
+              const cDim = matInitM[3].trim() || '2';
+              addSym(matInitM[1], baseType, { isArray: true, size: `${rDim}][${cDim}` });
+              const cleanVal = matInitM[4].replace(/\s*\n\s*/g, ' ').replace(/\{/g, '[').replace(/\}/g, ']').trim();
+              initStmts.push({ kind: 'stmt', raw: `${matInitM[1]} = ${cleanVal}` });
+            } else if (matM) {
+              addSym(matM[1], baseType, { isArray: true, size: `${matM[2].trim()}][${matM[3].trim()}` });
+            } else if (arrInitM) {
+              const sz = arrInitM[2].trim();
+              const isStr = baseType === 'CHAR';
+              addSym(arrInitM[1], isStr ? 'STRING' : baseType, isStr ? {} : { isArray: true, size: sz || '10' });
+              const cleanVal = arrInitM[3].replace(/\s*\n\s*/g, ' ').replace(/\{/g, '[').replace(/\}/g, ']').trim();
+              initStmts.push({ kind: 'stmt', raw: `${arrInitM[1]} = ${cleanVal}` });
+            } else if (arrM) {
+              if (baseType === 'CHAR' && !item.includes('][')) {
                 addSym(arrM[1], 'STRING');
               } else {
                 addSym(arrM[1], baseType, { isArray: true, size: arrM[2].trim() });
               }
             } else if (initM) {
-              if (isConst) addSym(initM[1], baseType, { isConst: true, constVal: initM[2].trim() });
-              else {
+              if (isConst && /^-?\d+(?:\.\d+)?$/.test(initM[2].trim())) {
+                addSym(initM[1], baseType, { isConst: true, constVal: initM[2].trim() });
+              } else {
                 addSym(initM[1], baseType);
                 initStmts.push({ kind: 'stmt', raw: `${initM[1]} = ${initM[2].trim()}` });
               }
-            } else {
+            } else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(item)) {
               addSym(item, baseType, { isConst });
             }
           }
           return initStmts.length ? initStmts : null;
+        }
+
+        // puts(...) / putchar(...)
+        const putsM = stmt.match(/^(?:puts|putchar)\s*\((.+)\)$/);
+        if (putsM) {
+          return { kind: 'output', items: [{ expr: putsM[1].trim() }] };
+        }
+
+        // fgets(buf, size, stdin) -> Input block
+        const fgM = stmt.match(/^fgets\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,[^,]+,\s*stdin\s*\)$/);
+        if (fgM) {
+          addSym(fgM[1], 'STRING', { iol: 'I' });
+          return { kind: 'input', targets: [fgM[1]] };
         }
 
         // scanf(...)
@@ -1599,10 +1803,10 @@
           if (args.length > 0 && /^".*"$/.test(args[0].trim())) {
             const fmt = args[0].trim().slice(1, -1).replace(/\\n/g, '').replace(/%%/g, '%');
             let argIdx = 1;
-            const parts = fmt.split(/(%[0-9.]*[dfcsulx]+)/);
+            const parts = fmt.split(/(%[+\-#0 ]*[0-9.]*(?:hh|h|ll|l|j|z|t|L)?[diuoxXfFeEgGaAcspn])/);
             for (const p of parts) {
               if (!p) continue;
-              if (/^%[0-9.]*[dfcsulx]+$/.test(p)) {
+              if (/^%[+\-#0 ]*[0-9.]*(?:hh|h|ll|l|j|z|t|L)?[diuoxXfFeEgGaAcspn]$/.test(p)) {
                 if (argIdx < args.length) {
                   let a = args[argIdx++].trim();
                   const boolTern = a.match(/^\((.+)\s*\?\s*"true"\s*:\s*"false"\)$/);
@@ -1620,8 +1824,8 @@
           return items.length ? { kind: 'output', items } : null;
         }
 
-        // Strip redundant (float) casts for cleaner flowchart expressions
-        const cleaned = stmt.replace(/\(\s*(?:float|double)\s*\)\s*/g, '');
+        // Strip redundant C casts like (float), (double), (char), (unsigned char) for cleaner flowchart blocks
+        const cleaned = stmt.replace(/\(\s*(?:(?:unsigned|signed|const)\s+)?(?:float|double|char|int|size_t)\s*\)\s*/g, '');
         return { kind: 'stmt', raw: cleaned };
       }
 
@@ -1630,7 +1834,21 @@
         if (Array.isArray(res)) stmts.push(...res);
         else if (res) stmts.push(res);
       }
-      return stmts;
+      // Merge consecutive pure-prompt Output + Input into a single clean Input block (e.g. "Inserisci una parola: @nome")
+      const merged = [];
+      for (let k = 0; k < stmts.length; k++) {
+        const cur = stmts[k];
+        const nxt = stmts[k + 1];
+        if (cur && cur.kind === 'output' && cur.items.length === 1 && /^".*"$/.test(cur.items[0].expr.trim()) &&
+            nxt && nxt.kind === 'input' && !nxt.prompt) {
+          const promptTxt = cur.items[0].expr.trim().slice(1, -1).trim();
+          merged.push({ ...nxt, prompt: promptTxt });
+          k++;
+        } else {
+          merged.push(cur);
+        }
+      }
+      return merged;
     }
 
     const body = parseBlock(bodySrc);
@@ -1668,8 +1886,9 @@
 
     const pyExprToFlow = (expr) => {
       const literals = [];
-      let s = expr.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => { literals.push(m); return `__LIT_${literals.length - 1}__`; });
+      let s = expr.replace(/f?"(?:\\.|[^"\\])*"|f?'(?:\\.|[^'\\])*'/g, (m) => { literals.push(m); return `__LIT_${literals.length - 1}__`; });
       s = s.replace(/\bmath\./g, '')
+        .replace(/\b([A-Za-z_][A-Za-z0-9_]*)\.(lower|upper|strip)\s*\(\s*\)/g, '$2($1)')
         .replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false')
         .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!')
         .replace(/\/\//g, '/');
@@ -1698,6 +1917,29 @@
           const defInd = cur.indent;
           idx++;
           while (idx < lines.length && lines[idx].indent > defInd) idx++;
+          continue;
+        }
+        // Unwrap top-level def main/test function body cleanly
+        if (/^def\s+[A-Za-z_]\w*\s*\([^)]*\)\s*:$/.test(t)) {
+          const defInd = cur.indent;
+          idx++;
+          if (idx < lines.length && lines[idx].indent > defInd) {
+            stmts.push(...parseIndented(lines[idx].indent));
+          }
+          continue;
+        }
+        // Skip `if __name__ == "__main__":` boilerplate wrapper
+        if (/^if\s+__name__\s*==\s*['"]__main__['"]\s*:$/.test(t)) {
+          const baseInd = cur.indent;
+          idx++;
+          while (idx < lines.length && lines[idx].indent > baseInd) idx++;
+          continue;
+        }
+        // sys.stdout.write(...) -> Output
+        const stdoutM = t.match(/^sys\.stdout\.write\((.*)\)$/);
+        if (stdoutM) {
+          idx++;
+          stmts.push({ kind: 'output', items: [{ expr: pyExprToFlow(stdoutM[1]) }] });
           continue;
         }
 
@@ -1777,10 +2019,27 @@
         const prM = t.match(/^print\((.*)\)$/);
         if (prM) {
           idx++;
-          const items = splitTopLevelCommas(prM[1]).map((a) => {
+          const items = [];
+          for (const a of splitTopLevelCommas(prM[1])) {
             const unwrapped = a.match(/^_fmt\((.+)\)$/);
-            return { expr: pyExprToFlow(unwrapped ? unwrapped[1] : a) };
-          });
+            const rawArg = (unwrapped ? unwrapped[1] : a).trim();
+            // Expand Python f-strings: f"Parola {p} e {cat}" -> ["Parola", p, "e", cat]
+            const fstrM = rawArg.match(/^f(["'])([\s\S]*)\1$/);
+            if (fstrM) {
+              const inner = fstrM[2];
+              const parts = inner.split(/(\{[^}]+\})/);
+              for (const p of parts) {
+                if (!p) continue;
+                if (p.startsWith('{') && p.endsWith('}')) {
+                  items.push({ expr: pyExprToFlow(p.slice(1, -1)) });
+                } else if (p.trim()) {
+                  items.push({ expr: `"${p.trim().replace(/"/g, '\\"')}"` });
+                }
+              }
+            } else {
+              items.push({ expr: pyExprToFlow(rawArg) });
+            }
+          }
           if (items.length) stmts.push({ kind: 'output', items });
           continue;
         }
@@ -1804,15 +2063,18 @@
           continue;
         }
 
-        // Input assignment: x = int(input(...)) / float(input(...)) / input(...)
-        const inpM = t.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])*)\s*=\s*(?:(int|float)\s*\(\s*input\([^)]*\)(?:\.replace\([^)]*\))?\s*\)|input\([^)]*\).*|\(input\(\)[^)]*\)\[0\])$/);
+        // Input assignment: x = int(input("Prompt")) / float(input("Prompt")) / input("Prompt")
+        const inpM = t.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])*)\s*=\s*(?:(int|float)\s*\(\s*input\(([^)]*)\)(?:\.replace\([^)]*\))?\s*\)|input\(([^)]*)\).*|\(input\(\)[^)]*\)\[0\])$/);
         if (inpM) {
           idx++;
           const target = pyExprToFlow(inpM[1]);
           const base = target.split('[')[0].trim();
           const tp = inpM[2] === 'float' ? 'FLOAT' : (inpM[2] === 'int' ? 'INT' : (t.includes('[0]') ? 'CHAR' : (t.includes('in ("1"') ? 'BOOL' : 'STRING')));
           addSym(base, tp, { iol: 'I' });
-          stmts.push({ kind: 'input', targets: [target] });
+          const rawPromptArg = (inpM[3] || inpM[4] || '').trim();
+          const pm = rawPromptArg.match(/^["']([\s\S]*)["']$/);
+          const prompt = pm ? pm[1].trim() : '';
+          stmts.push({ kind: 'input', targets: [target], prompt });
           continue;
         }
 
@@ -1823,9 +2085,12 @@
         if (asgn) {
           const base = asgn[1].split('[')[0].trim();
           const rhs = asgn[3].trim();
-          const tp = (rhs === 'true' || rhs === 'false' || /==|!=|<=|>=|<|>|&&|\|\|/.test(rhs))
-            ? 'BOOL'
-            : ((/\d+\.\d+/.test(rhs) || (rhs.includes('/') && !t.includes('//'))) ? 'FLOAT' : (/^".*"$/.test(rhs) ? 'STRING' : 'INT'));
+          const isStrRhs = /^".*"$|^'.*'$|^(?:lower|upper|strip|str|replace)\s*\(/i.test(rhs);
+          const tp = isStrRhs
+            ? 'STRING'
+            : ((rhs === 'true' || rhs === 'false' || /==|!=|<=|>=|<|>|&&|\|\|/.test(rhs))
+                ? 'BOOL'
+                : ((/\d+\.\d+/.test(rhs) || (rhs.includes('/') && !t.includes('//'))) ? 'FLOAT' : 'INT'));
           addSym(base, tp);
           stmts.push({ kind: 'stmt', raw: `${asgn[1]} ${asgn[2]} ${rhs}` });
         } else {
@@ -1904,7 +2169,11 @@
           mkEdge(curId, curPort, n.id, 'top', curExtra);
           curId = n.id; curPort = 'bottom'; curExtra = {};
         } else if (s.kind === 'input') {
-          const n = mkNode('input', s.targets.join(', '));
+          const trig = (typeof window !== 'undefined' && window.FlowSettings?.get?.().varTriggerChar) || '@';
+          const inputLabel = s.prompt
+            ? `${s.prompt} ${s.targets.map((t) => `${trig}${t}`).join(', ')}`
+            : s.targets.join(', ');
+          const n = mkNode('input', inputLabel);
           mkEdge(curId, curPort, n.id, 'top', curExtra);
           curId = n.id; curPort = 'bottom'; curExtra = {};
         } else if (s.kind === 'output') {
@@ -1979,25 +2248,193 @@
     };
   }
 
+  function parseJsSource(rawSrc) {
+    const symMap = new Map();
+    const symList = [];
+    const addSym = (name, type = 'INT', extra = {}) => {
+      const clean = name.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(clean) || KEYWORDS.has(clean.toLowerCase())) return;
+      const k = clean.toLowerCase();
+      if (!symMap.has(k)) {
+        const s = { name: clean, type, isArray: false, size: null, isConst: false, constVal: null, iol: 'L', ...extra };
+        symMap.set(k, s);
+        symList.push(s);
+      }
+    };
+
+    const normJsExpr = (e) => String(e || '').replace(/===/g, '==').replace(/!==/g, '!=').trim();
+    const noComments = stripCComments(rawSrc).trim();
+
+    function parseJsBlock(src) {
+      const stmts = [];
+      let i = 0;
+      const len = src.length;
+      const skipWs = () => { while (i < len && /\s/.test(src[i])) i++; };
+
+      function readJsBlockOrSingle() {
+        skipWs();
+        if (i >= len) return [];
+        if (src[i] === '{') {
+          const end = findBalanced(src, i, '{', '}');
+          if (end < 0) throw new Error('Parentesi graffa "{" non chiusa nel codice JS.');
+          const inner = src.slice(i + 1, end);
+          i = end + 1;
+          return parseJsBlock(inner);
+        }
+        const one = readJsSingle();
+        return one ? (Array.isArray(one) ? one : [one]) : [];
+      }
+
+      function readJsStmt() {
+        const start = i;
+        let quote = null, paren = 0, brace = 0, bracket = 0;
+        while (i < len) {
+          const ch = src[i];
+          if (quote) {
+            if (ch === '\\') { i += 2; continue; }
+            if (ch === quote) quote = null;
+            i++; continue;
+          }
+          if (ch === '"' || ch === "'" || ch === '`') { quote = ch; i++; continue; }
+          if (ch === '(') paren++;
+          else if (ch === ')') paren = Math.max(0, paren - 1);
+          else if (ch === '{') brace++;
+          else if (ch === '}') brace = Math.max(0, brace - 1);
+          else if (ch === '[') bracket++;
+          else if (ch === ']') bracket = Math.max(0, bracket - 1);
+          else if (ch === ';' && paren === 0 && brace === 0 && bracket === 0) {
+            const text = src.slice(start, i).trim();
+            i++;
+            return text;
+          }
+          i++;
+        }
+        const rest = src.slice(start).trim();
+        i = len;
+        return rest;
+      }
+
+      function readJsSingle() {
+        skipWs();
+        if (i >= len) return null;
+        if (src[i] === ';') { i++; return null; }
+        const rest = src.slice(i);
+
+        // IF / ELSE
+        m = rest.match(/^if\s*\(/);
+        if (m) {
+          const openP = i + m[0].length - 1;
+          const closeP = findBalanced(src, openP, '(', ')');
+          if (closeP < 0) throw new Error('Condizione if(...) non chiusa.');
+          const cond = normJsExpr(src.slice(openP + 1, closeP));
+          i = closeP + 1;
+          const thenBody = readJsBlockOrSingle();
+          skipWs();
+          let elseBody = [];
+          if (/^else\b/.test(src.slice(i))) {
+            i += 4;
+            elseBody = readJsBlockOrSingle();
+          }
+          return { kind: 'if', cond, thenBody, elseBody };
+        }
+
+        // WHILE
+        m = rest.match(/^while\s*\(/);
+        if (m) {
+          const openP = i + m[0].length - 1;
+          const closeP = findBalanced(src, openP, '(', ')');
+          if (closeP < 0) throw new Error('Condizione while(...) non chiusa.');
+          const cond = normJsExpr(src.slice(openP + 1, closeP));
+          i = closeP + 1;
+          const body = readJsBlockOrSingle();
+          return { kind: 'while', cond, body };
+        }
+
+        // FOR
+        m = rest.match(/^for\s*\(/);
+        if (m) {
+          const openP = i + m[0].length - 1;
+          const closeP = findBalanced(src, openP, '(', ')');
+          if (closeP < 0) throw new Error('Intestazione for(...) non chiusa.');
+          const hdr = src.slice(openP + 1, closeP);
+          i = closeP + 1;
+          const body = readJsBlockOrSingle();
+          const parts = splitTopLevel(hdr, ';');
+          let init = normJsExpr(parts[0] || '');
+          const declInFor = init.match(/^(?:let|var|const)\s+(.+)$/);
+          if (declInFor) {
+            init = declInFor[1].trim();
+            const vn = init.split('=')[0].trim();
+            addSym(vn, 'INT');
+          }
+          return { kind: 'for', init, cond: normJsExpr(parts[1] || ''), step: normJsExpr(parts[2] || ''), body };
+        }
+
+        const s = readJsStmt();
+        if (!s) return null;
+        const consoleM = s.match(/^console\.(?:log|table|info|warn|error)\s*\(([\s\S]+)\)$/);
+        if (consoleM) {
+          const items = splitTopLevelCommas(consoleM[1]).map((a) => ({ expr: normJsExpr(a) }));
+          return { kind: 'output', items };
+        }
+        const declM = s.match(/^(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/);
+        if (declM) {
+          const rhs = normJsExpr(declM[2].replace(/\s*\n\s*/g, ' '));
+          const tp = /^["'`]/.test(rhs) ? 'STRING' : (/^(true|false)$/.test(rhs) ? 'BOOL' : (/\d+\.\d+/.test(rhs) ? 'FLOAT' : 'INT'));
+          addSym(declM[1], tp);
+          return { kind: 'stmt', raw: `${declM[1]} = ${rhs}` };
+        }
+        return { kind: 'stmt', raw: normJsExpr(s.replace(/\s*\n\s*/g, ' ')) };
+      }
+
+      while (i < len) {
+        const res = readJsSingle();
+        if (Array.isArray(res)) stmts.push(...res);
+        else if (res) stmts.push(res);
+      }
+      return stmts;
+    }
+
+    return { symList, body: parseJsBlock(noComments) };
+  }
+
   function importFromCode(source, lang = 'auto', title = 'Flowchart da codice') {
     const src = String(source || '').trim();
-    if (!src) return makeError('Incolla del codice C o Python prima di convertire.');
+    if (!src) return makeError('Incolla del codice C, Python o JavaScript prima di convertire.');
     const detected = lang === 'auto'
-      ? (/(#include|\bint\s+main\b|\bscanf\s*\(|\bprintf\s*\(|;\s*$)/m.test(src) ? 'c' : 'python')
+      ? (/(#include|\bint\s+main\b|\bscanf\s*\(|\bprintf\s*\()/m.test(src)
+          ? 'c'
+          : (/\b(?:const|let|var)\s+[A-Za-z_]|\bconsole\.(?:log|table)\b|=>|\bPromise\./.test(src)
+              ? 'javascript'
+              : 'python'))
       : lang;
 
     try {
-      const ir = detected === 'c' ? parseCSource(src) : parsePythonSource(src);
+      const ir = detected === 'c'
+        ? parseCSource(src)
+        : (detected === 'javascript' ? parseJsSource(src) : parsePythonSource(src));
       if (!ir.body || ir.body.length === 0) {
         return makeError('Nessuna istruzione riconosciuta nel codice inserito.');
       }
-      // Auto-declare any referenced identifier missing from symList
+      // Auto-declare ONLY genuine variable identifiers (skip function calls, member props, types, macros, and stdlib names)
+      const IGNORE_SCAN = new Set([
+        ...KEYWORDS, ...ALL_STD_FUNCS,
+        'static', 'volatile', 'const', 'let', 'var', 'struct', 'typedef', 'unsigned', 'signed', 'long', 'short', 'sizeof',
+        'size_t', 'time_t', 'clock_t', 'intmax_t', 'imaxdiv_t', 'div_t', 'fpos_t', 'sig_atomic_t', 'file', 'va_list', 'stdout', 'stdin', 'stderr',
+        'errno', 'sigint', 'lc_all', 'os', 'sys', 're', 'json', 'path', 'collections', 'itertools', 'functools', 'lambda', 'def', 'for', 'in', 'if', 'else', 'while', 'return',
+        'console', 'object', 'array', 'number', 'string', 'promise', 'encodeuricomponent', 'decodeuricomponent', 'undefined',
+      ]);
       const known = new Set(ir.symList.map((s) => s.name.toLowerCase()));
       const scanExpr = (ex) => {
-        const stripped = String(ex || '').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '');
-        for (const id of stripped.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []) {
+        const stripped = String(ex || '').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '');
+        const re = /([.>-]\s*)?([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g;
+        let m;
+        while ((m = re.exec(stripped)) !== null) {
+          if (m[1] || m[3]) continue;
+          const id = m[2];
           const low = id.toLowerCase();
-          if (!known.has(low) && !KEYWORDS.has(low) && !MATH_FUNCS.has(low)) {
+          if (/^[A-Z0-9_]{2,}$/.test(id)) continue;
+          if (!known.has(low) && !IGNORE_SCAN.has(low)) {
             known.add(low);
             ir.symList.push({ name: id, type: 'INT', isArray: false, size: null, isConst: false, constVal: null, iol: 'L' });
           }

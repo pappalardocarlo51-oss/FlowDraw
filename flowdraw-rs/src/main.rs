@@ -42,6 +42,42 @@ enum AppCommand {
     CloseWindow,
     UpdateError(String),
     PublishDone(bool, String),
+    FileSaved(String, String),
+}
+
+fn user_projects_workspace_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Ok(profile) = env::var("USERPROFILE") {
+        let docs = PathBuf::from(&profile).join("Documents");
+        if docs.is_dir() {
+            return docs.join("FlowDraw_Progetti");
+        }
+        let doc_it = PathBuf::from(&profile).join("Documenti");
+        if doc_it.is_dir() {
+            return doc_it.join("FlowDraw_Progetti");
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.join("FlowDraw_Progetti");
+        }
+    }
+    app_data_root().join("FlowDraw_Progetti")
+}
+
+fn sanitize_folder_name(raw: &str) -> String {
+    let s: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ if c.is_control() => '_',
+            _ => c,
+        })
+        .take(64)
+        .collect();
+    let trimmed = s.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() { "Progetto".to_string() } else { trimmed }
 }
 
 fn app_data_root() -> PathBuf {
@@ -472,9 +508,11 @@ fn main() -> wry::Result<()> {
     let data_root = app_data_root();
     let webview_profile = data_root.join("profile");
     let projects_dir = data_root.join("projects");
+    let workspace_projects_dir = user_projects_workspace_dir();
     let downloads_dir = user_downloads_dir();
     let _ = fs::create_dir_all(&webview_profile);
     let _ = fs::create_dir_all(&projects_dir);
+    let _ = fs::create_dir_all(&workspace_projects_dir);
 
     let event_loop = EventLoopBuilder::<AppCommand>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -494,6 +532,7 @@ fn main() -> wry::Result<()> {
 
     let mut web_context = WebContext::new(Some(webview_profile));
     let projects_for_ipc = projects_dir.clone();
+    let workspace_for_ipc = workspace_projects_dir.clone();
     let owner_script = find_owner_publish_script();
     let owner_script_ipc = owner_script.clone();
     let mut hydrate_js = build_projects_hydration_script(&projects_dir);
@@ -533,6 +572,52 @@ fn main() -> wry::Result<()> {
                         if doc_raw.starts_with('{') && doc_raw.ends_with('}') {
                             let safe = sanitize_id(&id);
                             let _ = fs::write(projects_for_ipc.join(format!("{safe}.flowdraw")), doc_raw);
+                            // Also keep an organized per-project folder inside FlowDraw_Progetti/<Title>/flowchart/
+                            let proj_title = json_get_str(doc_raw, "title").unwrap_or_else(|| safe.clone());
+                            let folder = sanitize_folder_name(&proj_title);
+                            let flow_dir = workspace_for_ipc.join(&folder).join("flowchart");
+                            let _ = fs::create_dir_all(&flow_dir);
+                            let _ = fs::write(flow_dir.join(format!("{folder}.flowdraw")), doc_raw);
+                        }
+                    }
+                }
+                Some("save_project_file") => {
+                    if let (Some(proj), Some(sub), Some(fname), Some(content)) = (
+                        json_get_str(body, "project"),
+                        json_get_str(body, "subfolder"),
+                        json_get_str(body, "filename"),
+                        json_get_str(body, "content"),
+                    ) {
+                        let folder = sanitize_folder_name(&proj);
+                        let safe_sub = match sub.as_str() {
+                            "codice" | "flowchart" | "esportazioni" => sub.as_str(),
+                            _ => "codice",
+                        };
+                        let safe_name = sanitize_folder_name(&fname);
+                        let target_dir = workspace_for_ipc.join(&folder).join(safe_sub);
+                        if fs::create_dir_all(&target_dir).is_ok() {
+                            let full_path = target_dir.join(&safe_name);
+                            if fs::write(&full_path, content.as_bytes()).is_ok() {
+                                let _ = proxy.send_event(AppCommand::FileSaved(
+                                    full_path.to_string_lossy().to_string(),
+                                    target_dir.to_string_lossy().to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                Some("open_folder") => {
+                    if let Some(p) = json_get_str(body, "path") {
+                        let target = if p.is_empty() {
+                            workspace_for_ipc.clone()
+                        } else {
+                            PathBuf::from(p)
+                        };
+                        if target.exists() {
+                            #[cfg(target_os = "windows")]
+                            {
+                                let _ = Command::new("explorer.exe").arg(&target).spawn();
+                            }
                         }
                     }
                 }
@@ -681,6 +766,15 @@ fn main() -> wry::Result<()> {
                     let safe = msg.replace('\\', "\\\\").replace('"', "\\\"");
                     let _ = wv.evaluate_script(&format!(
                         "if(window.__onPublishDone)window.__onPublishDone({ok},\"{safe}\");"
+                    ));
+                }
+            }
+            Event::UserEvent(AppCommand::FileSaved(full_path, folder_path)) => {
+                if let Some(wv) = webview.as_ref() {
+                    let s1 = full_path.replace('\\', "\\\\").replace('"', "\\\"");
+                    let s2 = folder_path.replace('\\', "\\\\").replace('"', "\\\"");
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__onFileSaved)window.__onFileSaved(\"{s1}\",\"{s2}\");"
                     ));
                 }
             }

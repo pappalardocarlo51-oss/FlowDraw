@@ -232,14 +232,11 @@
           <span>Riordina</span>
         </button>
 
-        <div class="topbar-select-wrap" title="Punte frecce">
-          <label for="select-arrow-mode">Punte:</label>
-          <select id="select-arrow-mode" class="topbar-select">
-            <option value="auto" selected>Automatiche</option>
-            <option value="all">Tutte</option>
-            <option value="none">Nessuna</option>
-          </select>
-        </div>
+        <select id="select-arrow-mode" class="hidden" aria-hidden="true">
+          <option value="auto" selected>Automatiche</option>
+          <option value="all">Tutte</option>
+          <option value="none">Nessuna</option>
+        </select>
       </div>
 
       <div class="topbar-right">
@@ -287,7 +284,19 @@
           </div>
         </div>
 
-        <button class="tool-btn icon-only" id="btn-cmd-palette" title="Comandi">
+        <div class="dropdown">
+          <button class="tool-btn" id="btn-more-menu" title="Altre funzioni">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+            <span>Altro</span>
+          </button>
+          <div class="dropdown-menu" id="more-menu">
+            <button id="btn-toggle-inspector">Proprietà blocco</button>
+            <button id="btn-cycle-grid-style">Cambia sfondo foglio</button>
+            <button id="btn-open-onboarding-menu">Questionario iniziale</button>
+          </div>
+        </div>
+
+        <button class="tool-btn icon-only" id="btn-cmd-palette" title="Comandi (Ctrl+K)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         </button>
 
@@ -400,12 +409,6 @@
           </div>
         </details>
 
-        <div class="sidebar-quick-actions">
-          <button type="button" class="sidebar-action-btn" id="sidebar-btn-grid">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
-            <span>Sfondo foglio</span>
-          </button>
-        </div>
       </aside>
 
       <!-- Canvas Area -->
@@ -524,21 +527,48 @@
 
         <!-- Photomath-Style Presentation / Study HUD Overlay -->
         <div id="present-hud" class="present-hud hidden" aria-label="Presentazione">
+          <canvas id="present-ink-canvas" class="present-ink-canvas hidden"></canvas>
+
           <div class="present-top-bar">
             <div class="present-title-pill">
               <span id="present-doc-title">FlowDraw</span>
               <span class="present-step-counter" id="present-step-counter">Passo 1 / 1</span>
             </div>
             <div class="present-top-actions">
-              <div class="present-speed-group" id="present-speed-group" role="group" aria-label="Velocità animazione">
-                <button type="button" class="present-speed-btn" data-speed="slow" title="Animazione lenta">0.5x</button>
-                <button type="button" class="present-speed-btn active" data-speed="normal" title="Animazione normale">1x</button>
-                <button type="button" class="present-speed-btn" data-speed="fast" title="Animazione veloce">1.5x</button>
+              <div class="present-action-group">
+                <button type="button" class="present-icon-btn" id="present-btn-speed" title="Velocità animazione (clicca per cambiare)">1x</button>
+                <button type="button" class="present-icon-btn" id="present-btn-restart" title="Ricomincia da capo (R)">↺</button>
+                <button type="button" class="present-icon-btn" id="present-btn-fit" title="Vista completa">Tutto</button>
               </div>
-              <button type="button" class="present-icon-btn" id="present-btn-vars" title="Mostra / Nascondi Variabili">Variabili</button>
-              <button type="button" class="present-icon-btn" id="present-btn-fit" title="Vista completa">Tutto</button>
+              <div class="present-action-group">
+                <button type="button" class="present-icon-btn" id="present-btn-laser" title="Lavagna (L)">Lavagna</button>
+                <button type="button" class="present-icon-btn" id="present-btn-code" title="Mostra / Nascondi Codice (C)">Codice</button>
+                <button type="button" class="present-icon-btn" id="present-btn-vars" title="Mostra / Nascondi Variabili (V)">Variabili</button>
+              </div>
               <button type="button" class="present-icon-btn danger" id="present-btn-exit" title="Esci (Esc)">Esci</button>
             </div>
+          </div>
+
+          <!-- Floating Whiteboard Toolbar -->
+          <div id="present-ink-toolbar" class="present-ink-toolbar hidden" role="toolbar" aria-label="Strumenti lavagna">
+            <div class="ink-colors" id="present-ink-colors">
+              <button type="button" class="ink-color-btn active" data-color="#ef4444" style="--swatch:#ef4444" title="Rosso"></button>
+              <button type="button" class="ink-color-btn" data-color="#3b82f6" style="--swatch:#3b82f6" title="Blu"></button>
+              <button type="button" class="ink-color-btn" data-color="#22c55e" style="--swatch:#22c55e" title="Verde"></button>
+              <button type="button" class="ink-color-btn" data-color="#facc15" style="--swatch:#facc15" title="Giallo"></button>
+              <button type="button" class="ink-color-btn" data-color="#f8fafc" style="--swatch:#f8fafc" title="Bianco"></button>
+              <button type="button" class="ink-color-btn" data-color="#18181b" style="--swatch:#18181b" title="Nero"></button>
+            </div>
+            <span class="ink-sep"></span>
+            <div class="ink-sizes" id="present-ink-sizes">
+              <button type="button" class="ink-size-btn" data-size="2.5" title="Sottile"><span style="width:5px;height:5px"></span></button>
+              <button type="button" class="ink-size-btn active" data-size="5" title="Medio"><span style="width:8px;height:8px"></span></button>
+              <button type="button" class="ink-size-btn" data-size="10" title="Spesso"><span style="width:12px;height:12px"></span></button>
+            </div>
+            <span class="ink-sep"></span>
+            <button type="button" class="ink-tool-btn" id="present-ink-eraser" title="Gomma">Gomma</button>
+            <button type="button" class="ink-tool-btn" id="present-ink-undo" title="Annulla ultimo tratto">Annulla</button>
+            <button type="button" class="ink-tool-btn danger" id="present-ink-clear" title="Pulisci tutta la lavagna">Pulisci</button>
           </div>
 
           <div id="present-vars-drawer" class="present-vars-drawer hidden">
@@ -549,6 +579,24 @@
             <div id="present-vars-list" class="present-vars-list"></div>
           </div>
 
+          <aside id="present-code-drawer" class="present-code-drawer hidden" aria-label="Codice live">
+            <div class="code-resize-handle" id="present-code-resize-handle" title="Trascina per ridimensionare"></div>
+            <div class="present-code-head">
+              <span>Codice</span>
+              <div class="present-code-head-right">
+                <div class="code-zoom-group" aria-label="Dimensione testo codice">
+                  <button type="button" class="code-zoom-btn" data-code-zoom="-1" title="Riduci testo codice">A−</button>
+                  <button type="button" class="code-zoom-btn" data-code-zoom="1" title="Ingrandisci testo codice">A+</button>
+                </div>
+                <div class="present-code-tabs" id="present-code-tabs">
+                  <button type="button" class="present-code-tab active" data-lang="c">C</button>
+                  <button type="button" class="present-code-tab" data-lang="python">Python</button>
+                </div>
+              </div>
+            </div>
+            <div id="present-code-lines" class="present-code-lines"></div>
+          </aside>
+
           <div class="present-card-wrap">
             <div id="present-step-card" class="present-step-card">
               <div class="present-card-top">
@@ -556,6 +604,10 @@
                 <span id="present-step-expr" class="present-step-expr"></span>
               </div>
               <div id="present-step-desc" class="present-step-desc"></div>
+              <div id="present-output-strip" class="present-output-strip hidden">
+                <div class="present-output-head">Output</div>
+                <div id="present-output-lines" class="present-output-lines"></div>
+              </div>
               <form id="present-input-form" class="present-input-form hidden">
                 <label id="present-input-label" for="present-input-field">Inserisci valore:</label>
                 <input type="text" id="present-input-field" autocomplete="off" placeholder="Valore..." />
@@ -601,12 +653,17 @@
 
       <!-- Live Synced Code Split-Pane (Auto & Practice Modes) -->
       <aside id="code-pane" class="code-pane hidden" aria-label="Codice">
+        <div class="code-resize-handle" id="code-pane-resize-handle" title="Trascina per ridimensionare"></div>
         <div class="code-pane-header">
           <div class="code-mode-switch" id="code-mode-switch">
             <button type="button" class="code-mode-btn active" data-mode="auto">Automatico</button>
             <button type="button" class="code-mode-btn" data-mode="practice">Scrivi tu</button>
           </div>
           <div class="code-pane-actions">
+            <div class="code-zoom-group" aria-label="Dimensione testo codice">
+              <button type="button" class="code-zoom-btn" data-code-zoom="-1" title="Riduci testo codice">A−</button>
+              <button type="button" class="code-zoom-btn" data-code-zoom="1" title="Ingrandisci testo codice">A+</button>
+            </div>
             <button type="button" class="tool-btn icon-only" id="btn-copy-code" title="Copia codice">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
@@ -650,16 +707,20 @@
         <div id="code-practice-view" class="code-practice-view hidden">
           <div class="code-editor-wrap">
             <div id="code-practice-gutter" class="code-practice-gutter" aria-hidden="true">1</div>
-            <textarea id="code-practice-editor" class="code-practice-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            <div class="code-practice-stage">
+              <pre id="code-practice-highlight" class="code-practice-highlight" aria-hidden="true"></pre>
+              <textarea id="code-practice-editor" class="code-practice-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            </div>
           </div>
           <div id="code-check-output" class="code-check-output hidden"></div>
         </div>
       </aside>
 
-      <!-- Right Inspector Panel -->
-      <aside class="sidebar-right" id="inspector">
+      <!-- Right Inspector Panel (Hidden by default; toggleable from Altro -> Proprietà blocco) -->
+      <aside class="sidebar-right hidden" id="inspector">
         <div class="sidebar-header">
           <h2 id="inspector-title">Proprietà</h2>
+          <button type="button" class="modal-close" id="btn-close-inspector" aria-label="Chiudi proprietà">&times;</button>
         </div>
 
         <div id="inspector-empty" class="inspector-empty">
@@ -866,6 +927,7 @@
               <option value="auto" selected>Automatico</option>
               <option value="c">C</option>
               <option value="python">Python</option>
+              <option value="javascript">JavaScript</option>
             </select>
           </div>
           <div class="codegen-actions">
@@ -958,6 +1020,33 @@
         </div>
         <div id="share-qr-box" class="share-qr-box"></div>
         <p id="share-qr-note" class="small-muted"></p>
+        <div class="share-import-box">
+          <label for="share-import-input" class="small-muted">Oppure incolla qui un link FlowDraw ricevuto:</label>
+          <div class="share-link-row">
+            <input type="text" id="share-import-input" placeholder="Incolla link #flow2=... per aprirlo" />
+            <button type="button" class="tool-btn" id="btn-import-share-link">Apri</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Student Onboarding Wizard Modal -->
+  <div id="onboarding-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+    <div class="modal-card onboarding-card">
+      <div class="onboarding-header">
+        <div>
+          <span class="onboarding-step-pill" id="onboarding-step-pill">Passo 1 di 3</span>
+          <h3 id="onboarding-title">Benvenuto in FlowDraw!</h3>
+          <p id="onboarding-subtitle" class="onboarding-subtitle">Personalizziamo l'app in base a quello che stai studiando.</p>
+        </div>
+        <button type="button" class="tool-btn" id="btn-onboarding-skip">Salta</button>
+      </div>
+      <div class="onboarding-body" id="onboarding-body"></div>
+      <div class="onboarding-footer">
+        <button type="button" class="tool-btn" id="btn-onboarding-prev">← Indietro</button>
+        <div class="onboarding-dots" id="onboarding-dots"></div>
+        <button type="button" class="tool-btn primary" id="btn-onboarding-next">Avanti →</button>
       </div>
     </div>
   </div>

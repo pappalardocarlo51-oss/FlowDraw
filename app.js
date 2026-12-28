@@ -204,13 +204,28 @@
     return el;
   }
 
-  function showToast(msg) {
-    toastEl.textContent = msg;
+  function showToast(msg, action = null) {
+    toastEl.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = msg;
+    toastEl.appendChild(span);
+    if (action && action.label && typeof action.onClick === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action-btn';
+      btn.textContent = action.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        action.onClick();
+        toastEl.classList.add('hidden');
+      });
+      toastEl.appendChild(btn);
+    }
     toastEl.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastEl.classList.add('hidden');
-    }, 2400);
+    }, action ? 6000 : 2400);
   }
 
   function screenToWorld(clientX, clientY) {
@@ -693,7 +708,8 @@
 
   function updateVarTableHeight(node) {
     const rows = Array.isArray(node.rows) ? node.rows : [];
-    node.height = Math.max(96, 56 + rows.length * 28);
+    // Tightly matches compact table header (~48px) + rows (~22px each) with no dead bottom space
+    node.height = Math.max(76, Math.round(52 + rows.length * 22.5));
   }
 
   // --- Edge Path Computation & Obstacle-Avoiding Orthogonal Routing ---
@@ -985,6 +1001,23 @@
     }
 
     if (style === 'orthogonal') {
+      // Eliminate ugly micro-doglegs when ports are nearly aligned vertically or horizontally
+      if ((edge.fromPort === 'bottom' && edge.toPort === 'top' && p2.y > p1.y + 4) ||
+          (edge.fromPort === 'top' && edge.toPort === 'bottom' && p1.y > p2.y + 4)) {
+        if (Math.abs(p1.x - p2.x) <= 12) {
+          const ax = Math.round((p1.x + p2.x) / 2);
+          const pts = [{ x: ax, y: p1.y }, { x: ax, y: p2.y }];
+          return { d: `M ${ax} ${p1.y} L ${ax} ${p2.y}`, midX: ax, midY: (p1.y + p2.y) / 2, points: pts };
+        }
+      }
+      if ((edge.fromPort === 'right' && edge.toPort === 'left' && p2.x > p1.x + 4) ||
+          (edge.fromPort === 'left' && edge.toPort === 'right' && p1.x > p2.x + 4)) {
+        if (Math.abs(p1.y - p2.y) <= 12) {
+          const ay = Math.round((p1.y + p2.y) / 2);
+          const pts = [{ x: p1.x, y: ay }, { x: p2.x, y: ay }];
+          return { d: `M ${p1.x} ${ay} L ${p2.x} ${ay}`, midX: (p1.x + p2.x) / 2, midY: ay, points: pts };
+        }
+      }
       const pts = routeOrthogonal(p1, edge.fromPort, p2, edge.toPort, edge);
       const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
       const mid = polylineMidpoint(pts);
@@ -1122,8 +1155,12 @@
     }, 120);
   }
 
-  function updateViewportTransform() {
+  function updateViewportTransformFast() {
     viewport.setAttribute('transform', `translate(${state.panX}, ${state.panY}) scale(${state.zoom})`);
+  }
+
+  function updateViewportTransform() {
+    updateViewportTransformFast();
     const gridStep = GRID_SIZE * state.zoom;
     for (const pat of [dotGrid, squareGrid]) {
       if (!pat) continue;
@@ -1791,7 +1828,7 @@
       div.style.padding = getTextPadding(node);
       const rawNodeText = node.text || '';
       const varTrig = (window.FlowSettings && window.FlowSettings.get().varTriggerChar) || '@';
-      if (node.type === 'output' && rawNodeText.includes(varTrig)) {
+      if ((node.type === 'output' || node.type === 'input') && rawNodeText.includes(varTrig)) {
         const escT = varTrig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const pillRe = new RegExp(`(${escT}[A-Za-z_][A-Za-z0-9_]*(?:\\[[^\\]]+\\])?)`, 'g');
         const parts = rawNodeText.split(pillRe);
@@ -2547,12 +2584,20 @@
     const screenY = node.y * state.zoom + state.panY;
     const screenW = Math.max(90, node.width * state.zoom);
     const screenH = Math.max(44, node.height * state.zoom);
+    const fs = Math.max(11, (node.fontSize || 14) * state.zoom);
+    const lines = Math.max(1, (node.text || '').split('\n').length);
+    const padTop = Math.max(6, Math.round((screenH - lines * fs * 1.3) / 2));
 
     inlineEditor.style.left = `${screenX}px`;
     inlineEditor.style.top = `${screenY}px`;
     inlineEditor.style.width = `${screenW}px`;
     inlineEditor.style.height = `${screenH}px`;
-    inlineEditor.style.fontSize = `${Math.max(11, (node.fontSize || 14) * state.zoom)}px`;
+    inlineEditor.style.fontSize = `${fs}px`;
+    inlineEditor.style.paddingTop = `${padTop}px`;
+    inlineEditor.style.color = node.textColor || '#1e293b';
+    inlineEditor.classList.add('node-overlay-mode');
+    nodesLayer.querySelectorAll('.node-group.node-editing').forEach((g) => g.classList.remove('node-editing'));
+    nodesLayer.querySelector(`.node-group[data-node-id="${nodeId}"]`)?.classList.add('node-editing');
     const placeholders = {
       for: 'init; condizione; passo',
       diamond: 'condizione...',
@@ -2589,6 +2634,9 @@
     inlineEditor.style.width = `${screenW}px`;
     inlineEditor.style.height = `${screenH}px`;
     inlineEditor.style.fontSize = '13px';
+    inlineEditor.style.paddingTop = '6px';
+    inlineEditor.style.color = '';
+    inlineEditor.classList.remove('node-overlay-mode');
     inlineEditor.value = edge.label || '';
     inlineEditor.classList.remove('hidden');
     inlineEditor.focus();
@@ -2600,6 +2648,10 @@
     const target = editingTarget;
     editingTarget = null;
     inlineEditor.classList.add('hidden');
+    inlineEditor.classList.remove('node-overlay-mode');
+    inlineEditor.style.color = '';
+    inlineEditor.style.paddingTop = '';
+    nodesLayer.querySelectorAll('.node-group.node-editing').forEach((g) => g.classList.remove('node-editing'));
 
     if (commit) {
       if (target.kind === 'node') {
@@ -2721,15 +2773,28 @@
     });
   });
 
-  document.getElementById('sidebar-btn-import')?.addEventListener('click', () => openImportCodeModal());
-  document.getElementById('sidebar-btn-grid')?.addEventListener('click', () => {
+  function cycleGridStyle() {
     if (!window.FlowSettings) return;
     const order = ['dots', 'squares', 'none'];
     const cur = window.FlowSettings.get().gridStyle || 'dots';
     const next = order[(order.indexOf(cur) + 1) % order.length];
+    if (next !== 'none') window.FlowSettings.set('lastGridStyle', next);
     window.FlowSettings.set('gridStyle', next);
+    state.snapToGrid = next !== 'none';
+    btnSnap?.classList.toggle('active', state.snapToGrid);
     const labels = { dots: 'Griglia a puntini', squares: 'Foglio a quadretti (Quaderno)', none: 'Foglio bianco' };
     showToast(labels[next]);
+  }
+
+  document.getElementById('sidebar-btn-import')?.addEventListener('click', () => openImportCodeModal());
+  document.getElementById('btn-cycle-grid-style')?.addEventListener('click', cycleGridStyle);
+  document.getElementById('btn-open-onboarding-menu')?.addEventListener('click', () => window.FlowSettings?.openOnboarding());
+  document.getElementById('btn-toggle-inspector')?.addEventListener('click', () => {
+    const el = document.getElementById('inspector');
+    if (el) el.classList.toggle('hidden');
+  });
+  document.getElementById('btn-close-inspector')?.addEventListener('click', () => {
+    document.getElementById('inspector')?.classList.add('hidden');
   });
 
   canvasWrapper.addEventListener('dragover', (e) => {
@@ -3199,11 +3264,13 @@
       alignGuides = [];
       const primaryOrig = interaction.dragItems.find((d) => d.id === primary.id);
       if (primaryOrig && primary.type !== 'junction') {
-        let targetX = snap(primaryOrig.origX + dx);
-        let targetY = snap(primaryOrig.origY + dy);
+        // Snap node CENTER X to grid so blocks of different widths always align cleanly on the same vertical spine
+        const rawCx = primaryOrig.origX + primary.width / 2 + dx;
+        const targetX = Math.round(snap(rawCx) - primary.width / 2);
+        const targetY = snap(primaryOrig.origY + dy);
         const cx = targetX + primary.width / 2;
         const cy = targetY + primary.height / 2;
-        const threshold = 7;
+        const threshold = 12;
 
         let bestSnapX = null;
         let bestSnapY = null;
@@ -3951,9 +4018,21 @@
   btnRedo.addEventListener('click', redo);
 
   btnSnap.addEventListener('click', () => {
-    state.snapToGrid = !state.snapToGrid;
-    btnSnap.classList.toggle('active', state.snapToGrid);
-    showToast(state.snapToGrid ? 'Griglia attiva' : 'Griglia disattivata');
+    const cfg = window.FlowSettings ? window.FlowSettings.get() : null;
+    const isCurrentlyVisible = cfg ? cfg.gridStyle !== 'none' : state.snapToGrid;
+    const turnOn = !isCurrentlyVisible;
+    state.snapToGrid = turnOn;
+    btnSnap.classList.toggle('active', turnOn);
+    if (window.FlowSettings) {
+      if (turnOn) {
+        const prevStyle = (cfg && cfg.lastGridStyle && cfg.lastGridStyle !== 'none') ? cfg.lastGridStyle : 'dots';
+        window.FlowSettings.set('gridStyle', prevStyle);
+      } else {
+        if (cfg && cfg.gridStyle !== 'none') window.FlowSettings.set('lastGridStyle', cfg.gridStyle);
+        window.FlowSettings.set('gridStyle', 'none');
+      }
+    }
+    showToast(turnOn ? 'Griglia attiva' : 'Griglia nascosta');
   });
 
   btnNew.addEventListener('click', () => {
@@ -4128,12 +4207,23 @@
     window.FlowCollab?.saveProjectToRustDisk?.(compact);
   }
 
-  // --- Export SVG & PNG (Pure SVG text, no canvas tainting) ---
+  // --- Export SVG & PNG & More Menu Dropdowns ---
+  const btnMoreMenu = document.getElementById('btn-more-menu');
+  const moreMenu = document.getElementById('more-menu');
   btnExportMenu.addEventListener('click', (e) => {
     e.stopPropagation();
+    moreMenu?.classList.remove('open');
     exportMenu.classList.toggle('open');
   });
-  document.addEventListener('click', () => exportMenu.classList.remove('open'));
+  btnMoreMenu?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    exportMenu.classList.remove('open');
+    moreMenu?.classList.toggle('open');
+  });
+  document.addEventListener('click', () => {
+    exportMenu.classList.remove('open');
+    moreMenu?.classList.remove('open');
+  });
 
   function wrapLines(text, maxChars) {
     if (!text) return [];
@@ -4957,7 +5047,8 @@
     if (!codePane || codePane.classList.contains('hidden') || !codePaneLines || state.codeMode !== 'auto') return;
     const doc = serializeDocument();
     const decSep = (window.FlowSettings && window.FlowSettings.get().decimalSeparator) || '.';
-    const res = window.FlowCodegen.generate(doc, activeCodeLang, { decimalSeparator: decSep });
+    const cMainStyle = (window.FlowSettings && window.FlowSettings.get().cMainStyle) || 'simple';
+    const res = window.FlowCodegen.generate(doc, activeCodeLang, { decimalSeparator: decSep, cMainStyle });
 
     if (!res.ok) {
       lastGeneratedCode = '';
@@ -5071,6 +5162,7 @@
     practiceErrorLines = new Set();
     if (codeCheckOutput) { codeCheckOutput.innerHTML = ''; codeCheckOutput.classList.add('hidden'); }
     updatePracticeGutter();
+    updatePracticeHighlight();
   }
 
   function jumpToPracticeLine(lineNo) {
@@ -5290,17 +5382,139 @@
   }
   window.attachDevCppEditor = attachDevCppEditor;
 
+  // --- Code Font Size Zoom (A- / A+) ---
+  function applyCodeFontSize(px) {
+    const size = clamp(Number(px) || 13, 11, 22);
+    document.documentElement.style.setProperty('--code-font-size', `${size}px`);
+    return size;
+  }
+  applyCodeFontSize(window.FlowSettings ? window.FlowSettings.get().codeFontSize : 13);
+  document.querySelectorAll('[data-code-zoom]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.dataset.codeZoom) || 0;
+      const cur = Number(window.FlowSettings ? window.FlowSettings.get().codeFontSize : 13) || 13;
+      const next = applyCodeFontSize(cur + delta);
+      if (window.FlowSettings) window.FlowSettings.set('codeFontSize', next);
+    });
+  });
+
+  // --- Resizable Code Sidebar & Presentation Code Drawer (Drag Left Edge) ---
+  function attachCodePaneResizer(handleEl, paneEl, storageKey, minW = 260, maxW = 780) {
+    if (!handleEl || !paneEl) return;
+    try {
+      const saved = Number(localStorage.getItem(storageKey));
+      if (saved >= minW && saved <= maxW) paneEl.style.width = `${saved}px`;
+    } catch (_) {}
+
+    let resizing = null;
+    handleEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      resizing = { startX: e.clientX, startW: paneEl.getBoundingClientRect().width };
+      handleEl.classList.add('dragging');
+      handleEl.setPointerCapture(e.pointerId);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    });
+    handleEl.addEventListener('pointermove', (e) => {
+      if (!resizing) return;
+      const maxAllowed = Math.min(maxW, window.innerWidth - 220);
+      const nextW = Math.round(clamp(resizing.startW + (resizing.startX - e.clientX), minW, maxAllowed));
+      paneEl.style.width = `${nextW}px`;
+      if (paneEl === presentCodeDrawer && typeof avoidCodeVarsOverlap === 'function') {
+        avoidCodeVarsOverlap();
+      }
+    });
+    const endResize = (e) => {
+      if (!resizing) return;
+      const finalW = Math.round(paneEl.getBoundingClientRect().width);
+      resizing = null;
+      handleEl.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      try { handleEl.releasePointerCapture(e.pointerId); } catch (_) {}
+      try { localStorage.setItem(storageKey, String(finalW)); } catch (_) {}
+    };
+    handleEl.addEventListener('pointerup', endResize);
+    handleEl.addEventListener('pointercancel', endResize);
+  }
+  attachCodePaneResizer(document.getElementById('code-pane-resize-handle'), codePane, 'flowdraw_code_pane_w_v1');
+  attachCodePaneResizer(document.getElementById('present-code-resize-handle'), document.getElementById('present-code-drawer'), 'flowdraw_present_code_w_v1');
+
+  // --- Dev-C++ Style Syntax Highlighting for Practice Editor ---
+  const codePracticeHighlight = document.getElementById('code-practice-highlight');
+
+  function highlightPracticeCode(code, lang) {
+    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const isPy = lang === 'python';
+    const kwSet = isPy
+      ? new Set(['if', 'elif', 'else', 'for', 'while', 'in', 'range', 'def', 'return', 'break', 'continue', 'and', 'or', 'not', 'True', 'False', 'None', 'import', 'from', 'pass'])
+      : new Set(['if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return', 'const', 'sizeof', 'struct']);
+    const typeSet = isPy
+      ? new Set(['int', 'float', 'str', 'bool', 'list'])
+      : new Set(['int', 'float', 'double', 'char', 'bool', 'void', 'long', 'short', 'unsigned']);
+    const fnSet = isPy
+      ? new Set(['print', 'input', 'len', 'abs', 'min', 'max', 'sum', 'round', 'sorted', 'reversed', 'chr', 'ord', 'bin', 'hex', 'oct'])
+      : new Set(['printf', 'scanf', 'main', 'puts', 'gets', 'getchar', 'putchar', 'sqrt', 'cbrt', 'pow', 'abs', 'fabs', 'sin', 'cos', 'tan', 'log', 'log10', 'exp', 'floor', 'ceil', 'round', 'rand', 'srand', 'time', 'clock', 'strlen', 'strcmp', 'strcpy', 'strcat', 'atoi', 'atof', 'toupper', 'tolower', 'isalpha', 'isdigit']);
+
+    const tokenRe = isPy
+      ? /(#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|^\s*#[A-Za-z_]+[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
+
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = tokenRe.exec(code)) !== null) {
+      if (m.index > last) out += esc(code.slice(last, m.index));
+      const tok = m[0];
+      if ((!isPy && (tok.startsWith('//') || tok.startsWith('/*'))) || (isPy && tok.startsWith('#'))) {
+        out += `<span class="tok-com">${esc(tok)}</span>`;
+      } else if (!isPy && /^\s*#/.test(tok)) {
+        out += `<span class="tok-pre">${esc(tok)}</span>`;
+      } else if (tok.startsWith('"') || tok.startsWith("'")) {
+        out += `<span class="tok-str">${esc(tok)}</span>`;
+      } else if (/^\d/.test(tok)) {
+        out += `<span class="tok-num">${esc(tok)}</span>`;
+      } else if (kwSet.has(tok)) {
+        out += `<span class="tok-kw">${esc(tok)}</span>`;
+      } else if (typeSet.has(tok)) {
+        out += `<span class="tok-type">${esc(tok)}</span>`;
+      } else if (fnSet.has(tok)) {
+        out += `<span class="tok-fn">${esc(tok)}</span>`;
+      } else {
+        out += esc(tok);
+      }
+      last = tokenRe.lastIndex;
+    }
+    if (last < code.length) out += esc(code.slice(last));
+    return out + '\n';
+  }
+
+  function updatePracticeHighlight() {
+    if (!codePracticeHighlight || !codePracticeEditor) return;
+    const lang = activeCodeLang === 'python' ? 'python' : 'c';
+    codePracticeHighlight.innerHTML = highlightPracticeCode(codePracticeEditor.value, lang);
+    codePracticeHighlight.scrollTop = codePracticeEditor.scrollTop;
+    codePracticeHighlight.scrollLeft = codePracticeEditor.scrollLeft;
+  }
+
   let practiceSaveTimer = null;
   codePracticeEditor?.addEventListener('input', () => {
     const lang = activeCodeLang === 'python' ? 'python' : 'c';
     state.codeDrafts[lang] = codePracticeEditor.value;
     practiceErrorLines.clear();
     updatePracticeGutter();
+    updatePracticeHighlight();
     clearTimeout(practiceSaveTimer);
     practiceSaveTimer = setTimeout(autosave, 250);
   });
   codePracticeEditor?.addEventListener('scroll', () => {
     if (codePracticeGutter) codePracticeGutter.scrollTop = codePracticeEditor.scrollTop;
+    if (codePracticeHighlight) {
+      codePracticeHighlight.scrollTop = codePracticeEditor.scrollTop;
+      codePracticeHighlight.scrollLeft = codePracticeEditor.scrollLeft;
+    }
   });
   attachDevCppEditor(codePracticeEditor, () => (activeCodeLang === 'python' ? 'python' : 'c'));
   attachDevCppEditor(importCodeInput, () => (importCodeLang?.value === 'python' ? 'python' : 'c'));
@@ -5403,21 +5617,44 @@
     }
   });
 
+  window.__onFileSaved = (fullPath, folderPath) => {
+    const shortPath = fullPath.length > 52 ? `...${fullPath.slice(-49)}` : fullPath;
+    showToast(`Salvato in: ${shortPath}`, {
+      label: 'Apri cartella',
+      onClick: () => {
+        if (window.ipc && typeof window.ipc.postMessage === 'function') {
+          window.ipc.postMessage(JSON.stringify({ cmd: 'open_folder', path: folderPath }));
+        }
+      },
+    });
+  };
+
   btnDownloadCode?.addEventListener('click', () => {
     const txt = getActiveCodeText();
     if (!txt) return;
     const extMap = { c: 'c', python: 'py', pseudocode: 'txt', javascript: 'js' };
     const ext = extMap[activeCodeLang] || 'txt';
+    const fname = `${sanitizeFilename(state.title)}.${ext}`;
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      window.ipc.postMessage(JSON.stringify({
+        cmd: 'save_project_file',
+        project: state.title || 'Progetto',
+        subfolder: 'codice',
+        filename: fname,
+        content: txt,
+      }));
+      return;
+    }
     const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${sanitizeFilename(state.title)}.${ext}`;
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast(`Scaricato: ${sanitizeFilename(state.title)}.${ext}`);
+    showToast(`Scaricato nella cartella Download: ${fname}`);
   });
 
   // =========================================================================
@@ -5458,9 +5695,10 @@
     }
     importCodeModal?.classList.add('hidden');
     loadDocumentObject(res.doc, true);
+    state.codeMode = 'auto';
     state.nodes.forEach((n) => autoResizeNodeForText(n));
     autoLayoutFlowchart();
-    activeCodeLang = res.lang === 'python' ? 'python' : 'c';
+    activeCodeLang = res.lang === 'python' ? 'python' : (res.lang === 'javascript' ? 'javascript' : 'c');
     codePaneTabs?.querySelectorAll('.code-tab').forEach((t) => t.classList.toggle('active', t.dataset.lang === activeCodeLang));
     setCodePaneOpen(true);
     showToast(`Codice ${res.lang.toUpperCase()} convertito in flowchart!`);
@@ -5626,11 +5864,11 @@
           cur.cx = prev.cx + minGap;
         }
       }
-      // Re-center row if shifted while keeping single-node spines aligned
+      // Re-center row if shifted while keeping single-node spines aligned by CENTER X
       for (const item of desired) {
         const n = item.node;
         const yOff = Math.round((maxH - n.height) / 2);
-        n.x = n.type === 'junction' ? Math.round(item.cx - n.width / 2) : snap(item.cx - n.width / 2);
+        n.x = n.type === 'junction' ? Math.round(item.cx - n.width / 2) : Math.round(snap(item.cx) - n.width / 2);
         n.y = n.type === 'junction' ? Math.round(curY + yOff) : snap(curY + yOff);
       }
 
@@ -6016,20 +6254,40 @@
   const presentInputField = document.getElementById('present-input-field');
   const presentVarsDrawer = document.getElementById('present-vars-drawer');
   const presentVarsList = document.getElementById('present-vars-list');
+  const presentCodeDrawer = document.getElementById('present-code-drawer');
+  const presentCodeLines = document.getElementById('present-code-lines');
+  const presentCodeTabs = document.getElementById('present-code-tabs');
+  const presentOutputStrip = document.getElementById('present-output-strip');
+  const presentOutputLines = document.getElementById('present-output-lines');
+  const presentInkCanvas = document.getElementById('present-ink-canvas');
+  const presentInkToolbar = document.getElementById('present-ink-toolbar');
+  const presentInkColors = document.getElementById('present-ink-colors');
+  const presentInkSizes = document.getElementById('present-ink-sizes');
+  const presentInkEraser = document.getElementById('present-ink-eraser');
+  const presentInkUndo = document.getElementById('present-ink-undo');
+  const presentInkClear = document.getElementById('present-ink-clear');
+  const presentBtnLaser = document.getElementById('present-btn-laser');
+  const presentBtnCode = document.getElementById('present-btn-code');
   const presentBtnVars = document.getElementById('present-btn-vars');
   const presentBtnFit = document.getElementById('present-btn-fit');
+  const presentBtnRestart = document.getElementById('present-btn-restart');
   const presentBtnExit = document.getElementById('present-btn-exit');
   const presentBtnPrev = document.getElementById('present-btn-prev');
   const presentBtnPlay = document.getElementById('present-btn-play');
   const presentBtnNext = document.getElementById('present-btn-next');
 
-  const presentSpeedGroup = document.getElementById('present-speed-group');
+  const presentBtnSpeed = document.getElementById('present-btn-speed');
   const PRESENT_SPEED_KEY = 'flowdraw_present_speed_v1';
+  const PRESENT_SPEED_ORDER = ['normal', 'fast', 'slow'];
+  const PRESENT_SPEED_LABELS = { slow: '0.5x', normal: '1x', fast: '1.5x' };
   const PRESENT_SPEEDS = {
-    slow:   { cam: 1050, edge: 1400, auto: 3200 },
-    normal: { cam: 700,  edge: 850,  auto: 2200 },
-    fast:   { cam: 420,  edge: 500,  auto: 1300 },
+    slow:   { cam: 780, edge: 1050, auto: 3200 },
+    normal: { cam: 520, edge: 680,  auto: 2200 },
+    fast:   { cam: 320, edge: 380,  auto: 1300 },
   };
+  let presentCodeLang = 'c';
+  let presentCodeLineMap = new Map();
+  let presentLaserActive = false;
   let presentSpeed = (() => {
     try {
       const s = localStorage.getItem(PRESENT_SPEED_KEY);
@@ -6105,6 +6363,196 @@
     return order;
   }
 
+  const STD_FUNC_EXPLANATIONS = {
+    srand: 'Imposta il "seme" iniziale del generatore di numeri casuali',
+    time: 'Legge l\'orario attuale del computer (secondi dal 1970)',
+    clock: 'Misura il tempo trascorso dall\'avvio del programma',
+    difftime: 'Calcola la differenza in secondi tra due istanti di tempo',
+    rand: 'Estrae un numero intero casuale',
+    random: 'Genera un numero decimale casuale tra 0 e 1',
+    randint: 'Estrae un numero intero casuale nell\'intervallo indicato',
+    uniform: 'Genera un numero decimale casuale nell\'intervallo indicato',
+    sqrt: 'Calcola la radice quadrata del numero',
+    cbrt: 'Calcola la radice cubica del numero',
+    pow: 'Eleva il primo numero alla potenza del secondo',
+    abs: 'Calcola il valore assoluto (rende positivo il numero)',
+    fabs: 'Calcola il valore assoluto di un numero decimale',
+    labs: 'Calcola il valore assoluto di un numero intero lungo',
+    sin: 'Calcola il seno dell\'angolo (in radianti)',
+    cos: 'Calcola il coseno dell\'angolo (in radianti)',
+    tan: 'Calcola la tangente dell\'angolo (in radianti)',
+    asin: 'Calcola l\'arcoseno (angolo inverso del seno)',
+    acos: 'Calcola l\'arcocoseno (angolo inverso del coseno)',
+    atan: 'Calcola l\'arcotangente',
+    atan2: 'Calcola l\'angolo corretto a partire dalle coordinate (y, x)',
+    exp: 'Calcola l\'esponenziale naturale (e elevato al numero)',
+    log: 'Calcola il logaritmo naturale (base e)',
+    log10: 'Calcola il logaritmo in base 10',
+    log2: 'Calcola il logaritmo in base 2',
+    floor: 'Arrotonda il numero per difetto all\'intero inferiore',
+    ceil: 'Arrotonda il numero per eccesso all\'intero superiore',
+    round: 'Arrotonda il numero all\'intero più vicino',
+    trunc: 'Elimina la parte decimale tenendo solo la parte intera',
+    fmod: 'Calcola il resto della divisione tra numeri decimali',
+    fmax: 'Sceglie il maggiore tra i numeri indicati',
+    max: 'Sceglie il valore massimo',
+    fmin: 'Sceglie il minore tra i numeri indicati',
+    min: 'Sceglie il valore minimo',
+    hypot: 'Calcola l\'ipotenusa (radice di x² + y²)',
+    gcd: 'Calcola il Massimo Comune Divisore (MCD)',
+    lcm: 'Calcola il Minimo Comune Multiplo (mcm)',
+    factorial: 'Calcola il fattoriale (n!)',
+    clamp: 'Limita il numero all\'interno di un intervallo minimo e massimo',
+    strlen: 'Conta quanti caratteri ha la stringa di testo',
+    len: 'Restituisce la lunghezza (numero di elementi o caratteri)',
+    strcmp: 'Confronta due stringhe in ordine alfabetico (0 se sono uguali)',
+    strncmp: 'Confronta i primi N caratteri di due stringhe',
+    strcasecmp: 'Confronta due stringhe ignorando maiuscole e minuscole',
+    strcpy: 'Copia una stringa dentro un\'altra',
+    strcat: 'Unisce (concatena) una stringa alla fine di un\'altra',
+    strchr: 'Cerca la prima posizione di un carattere nella stringa',
+    strstr: 'Cerca una sottostringa all\'interno di un testo',
+    toupper: 'Converte un carattere o testo in MAIUSCOLO',
+    upper: 'Converte tutto il testo in MAIUSCOLO',
+    tolower: 'Converte un carattere o testo in minuscolo',
+    lower: 'Converte tutto il testo in minuscolo',
+    strip: 'Rimuove gli spazi vuoti all\'inizio e alla fine del testo',
+    trim: 'Rimuove gli spazi vuoti all\'inizio e alla fine del testo',
+    isalpha: 'Controlla se il carattere è una lettera (A-Z, a-z)',
+    isdigit: 'Controlla se il carattere è una cifra numerica (0-9)',
+    isalnum: 'Controlla se il carattere è una lettera o una cifra',
+    isspace: 'Controlla se il carattere è uno spazio bianco',
+    isupper: 'Controlla se il carattere è una lettera MAIUSCOLA',
+    islower: 'Controlla se il carattere è una lettera minuscola',
+    atoi: 'Converte una stringa di testo in un numero intero',
+    atof: 'Converte una stringa di testo in un numero decimale',
+    parseint: 'Converte un testo in un numero intero',
+    parsefloat: 'Converte un testo in un numero decimale',
+    chr: 'Restituisce il carattere corrispondente a un codice numerico ASCII/Unicode',
+    ord: 'Restituisce il codice numerico ASCII/Unicode del carattere',
+    sum: 'Somma tutti i valori indicati',
+    bin: 'Converte il numero in formato binario (base 2)',
+    hex: 'Converte il numero in formato esadecimale (base 16)',
+    oct: 'Converte il numero in formato ottale (base 8)',
+    assert: 'Verifica che la condizione sia vera, altrimenti blocca per errore',
+    atexit: 'Registra una funzione da eseguire automaticamente alla chiusura del programma',
+    at_quick_exit: 'Registra una funzione da eseguire alla chiusura rapida del programma',
+    quick_exit: 'Termina subito il programma in modo rapido',
+    malloc: 'Alloca (riserva) un blocco di memoria dinamica nella RAM',
+    calloc: 'Alloca memoria dinamica per un array azzerando tutti i valori',
+    realloc: 'Ridimensiona un blocco di memoria già allocato',
+    free: 'Libera la memoria dinamica precedentemente allocata',
+    fopen: 'Apre un file su disco per leggerlo o scriverci dentro',
+    fclose: 'Chiude il file aperto e salva le modifiche su disco',
+    fwrite: 'Scrive dati binari o testo dentro il file aperto',
+    fread: 'Legge dati dal file aperto',
+    fgets: 'Legge una riga di testo dal file o dalla tastiera',
+    fgetc: 'Legge un singolo carattere dal file',
+    ungetc: 'Rimette un carattere indietro nel flusso del file',
+    setvbuf: 'Configura il buffer (memoria temporanea) del file',
+    fgetpos: 'Salva la posizione corrente di lettura/scrittura nel file',
+    fsetpos: 'Riporta il cursore di lettura/scrittura alla posizione salvata',
+    clearerr: 'Azzera eventuali errori di lettura/scrittura del file',
+    remove: 'Elimina il file indicato dal disco',
+    signal: 'Collega un gestore personalizzato a un segnale di sistema (es. SIGINT)',
+    raise: 'Invia un segnale di sistema al programma stesso',
+    setjmp: 'Salva un punto di ritorno nello stato del programma',
+    longjmp: 'Salta indietro al punto salvato con setjmp()',
+    setlocale: 'Imposta la lingua/formato locale del programma (es. virgole e date)',
+    localeconv: 'Legge le regole di formattazione numerica della lingua attiva',
+    strtok: 'Spezza una stringa in pezzi (token) usando un separatore',
+    strpbrk: 'Cerca il primo carattere della stringa che appartiene a un insieme',
+    strcspn: 'Conta quanti caratteri iniziali non contengono i caratteri vietati',
+    strerror: 'Trasforma un codice di errore numerico in un messaggio leggibile',
+    getenv: 'Legge il valore di una variabile d\'ambiente del sistema (es. PATH)',
+    qsort: 'Ordina velocemente un array con l\'algoritmo Quicksort',
+    bsearch: 'Cerca un elemento in un array ordinato con la ricerca binaria',
+    modf: 'Separa un numero decimale in parte intera e parte frazionaria',
+    copysign: 'Copia il segno (+ o -) del secondo numero sul primo',
+    fdim: 'Calcola la differenza positiva tra due numeri (0 se negativa)',
+    imaxabs: 'Calcola il valore assoluto di un intero di dimensione massima',
+    imaxdiv: 'Calcola quoziente e resto di una divisione tra interi',
+    llround: 'Arrotonda il numero decimale all\'intero lungo più vicino',
+    strtod: 'Converte una stringa di testo in un numero decimale (double)',
+    strtol: 'Converte una stringa di testo in un numero intero (long)',
+    puts: 'Stampa una stringa di testo a schermo andando a capo',
+    putchar: 'Stampa un singolo carattere a schermo',
+    vsnprintf: 'Formatta una stringa di testo in modo sicuro con limite di lunghezza',
+    counter: 'Conta automaticamente quante volte appare ogni elemento',
+    defaultdict: 'Crea un dizionario che inizializza da solo i valori mancanti',
+    groupby: 'Raggruppa elementi consecutivi uguali',
+    combinations: 'Genera tutte le combinazioni possibili di elementi',
+    reduce: 'Riduce una lista a un singolo valore combinando gli elementi',
+    sample: 'Estrae casualmente alcuni elementi senza ripetizioni',
+    findall: 'Trova tutte le corrispondenze di un pattern (regex) nel testo',
+    sub: 'Sostituisce nel testo tutto ciò che corrisponde al pattern',
+    dumps: 'Converte i dati in una stringa JSON',
+    loads: 'Converte una stringa JSON in dati utilizzabili',
+    write_text: 'Scrive del testo dentro un file',
+    read_text: 'Legge tutto il contenuto testuale di un file',
+    map: 'Trasforma ogni elemento di una lista applicando una funzione',
+    filter: 'Filtra la lista tenendo solo gli elementi che rispettano la condizione',
+    flatmap: 'Trasforma ogni elemento e appiattisce le liste risultanti in una sola',
+    reduceright: 'Combina gli elementi della lista da destra verso sinistra',
+    some: 'Controlla se almeno un elemento rispetta la condizione',
+    every: 'Controlla se tutti gli elementi rispettano la condizione',
+    startswith: 'Controlla se il testo inizia con i caratteri indicati',
+    replaceall: 'Sostituisce tutte le occorrenze di un testo con un altro',
+    padstart: 'Aggiunge caratteri all\'inizio del testo fino a raggiungere la lunghezza voluta',
+    freeze: 'Blocca l\'oggetto impedendo modifiche future',
+    assign: 'Copia le proprietà da un oggetto a un altro',
+    entries: 'Trasforma un oggetto in una lista di coppie [chiave, valore]',
+    encodeuricomponent: 'Codifica il testo in formato sicuro per essere inserito in un URL',
+    decodeuricomponent: 'Decodifica un testo codificato per URL tornando al testo originale',
+    stringify: 'Converte un oggetto o array in testo JSON',
+    allsettled: 'Attende il completamento di tutte le operazioni asincrone (Promise)',
+    table: 'Stampa i dati formattati in una tabella',
+  };
+
+  function explainStdFunctionsInExpr(expr, changedVar = null) {
+    const raw = String(expr || '').trim();
+    if (!raw) return '';
+
+    // Rich pattern 1: srand(time(NULL))
+    if (/\bsrand\s*\(\s*time\s*\(/i.test(raw)) {
+      return 'Inizializza il generatore di numeri casuali usando l\'orario attuale (time), così i numeri estratti saranno diversi a ogni avvio.';
+    }
+    // Rich pattern 2: (rand() % N) + M  or  rand() % N + M
+    const randRange = raw.match(/\brand\s*\(\s*\)\s*%\s*(\d+)\s*\)?\s*\+\s*(\d+)/i);
+    if (randRange) {
+      const span = Number(randRange[1]);
+      const base = Number(randRange[2]);
+      const hi = base + span - 1;
+      const tail = changedVar ? ` → ${changedVar.name} = ${changedVar.value}` : '';
+      return `Estrae un numero casuale compreso tra ${base} e ${hi} usando rand()${tail}.`;
+    }
+    // Rich pattern 3: rand() % N
+    const randMod = raw.match(/\brand\s*\(\s*\)\s*%\s*(\d+)/i);
+    if (randMod) {
+      const hi = Number(randMod[1]) - 1;
+      const tail = changedVar ? ` → ${changedVar.name} = ${changedVar.value}` : '';
+      return `Estrae un numero casuale compreso tra 0 e ${hi} usando rand()${tail}.`;
+    }
+
+    // General lookup of standard library functions used in the expression
+    const found = [];
+    const seen = new Set();
+    const re = /\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      const fn = m[1].toLowerCase();
+      if (STD_FUNC_EXPLANATIONS[fn] && !seen.has(fn)) {
+        seen.add(fn);
+        found.push(`${m[1]}(): ${STD_FUNC_EXPLANATIONS[fn]}`);
+      }
+    }
+    if (found.length > 0) {
+      const summary = found.slice(0, 2).join('; ');
+      return changedVar ? `${summary} → ${changedVar.name} = ${changedVar.value}.` : `${summary}.`;
+    }
+    return '';
+  }
+
   function describeNodeStep(node, simSnapshot) {
     if (!node) return { badge: 'Passo', expr: '', desc: '' };
     const txt = (node.text || '').trim();
@@ -6128,9 +6576,22 @@
     } else if (node.type === 'for') {
       desc = txt ? `Ripete il ciclo: ${txt}` : 'Esegue un ciclo controllato.';
     } else {
-      desc = txt ? `Esegue l'operazione: ${txt}` : 'Esegue un passaggio elaborativo.';
+      const fnHelp = explainStdFunctionsInExpr(txt);
+      desc = fnHelp || (txt ? `Esegue l'operazione: ${txt}` : 'Esegue un passaggio elaborativo.');
     }
     return { badge, expr: txt, desc };
+  }
+
+  function computeCameraTargetForNode(node) {
+    const rect = svg.getBoundingClientRect();
+    const codeOffset = (presentCodeDrawer && !presentCodeDrawer.classList.contains('hidden')) ? (presentCodeDrawer.offsetWidth / 2) : 0;
+    const availW = Math.max(320, rect.width - codeOffset * 2);
+    const targetZoom = clamp(Math.min((availW * 0.42) / Math.max(node.width, 160), (rect.height * 0.34) / Math.max(node.height, 90)), 0.92, 1.42);
+    const centerX = (rect.width - codeOffset * 2) / 2;
+    const centerY = rect.height * 0.4;
+    const targetPanX = centerX - (node.x + node.width / 2) * targetZoom;
+    const targetPanY = centerY - (node.y + node.height / 2) * targetZoom;
+    return { targetZoom, targetPanX, targetPanY, centerX, centerY };
   }
 
   function glideCameraToNode(nodeId) {
@@ -6138,10 +6599,7 @@
     if (!node) return;
     if (presentCamRaf) cancelAnimationFrame(presentCamRaf);
 
-    const rect = svg.getBoundingClientRect();
-    const targetZoom = clamp(Math.min((rect.width * 0.42) / Math.max(node.width, 160), (rect.height * 0.36) / Math.max(node.height, 90)), 0.95, 1.45);
-    const targetPanX = rect.width / 2 - (node.x + node.width / 2) * targetZoom;
-    const targetPanY = rect.height * 0.41 - (node.y + node.height / 2) * targetZoom;
+    const { targetZoom, targetPanX, targetPanY } = computeCameraTargetForNode(node);
 
     const startZoom = state.zoom;
     const startPanX = state.panX;
@@ -6155,9 +6613,13 @@
       state.zoom = startZoom + (targetZoom - startZoom) * ease;
       state.panX = startPanX + (targetPanX - startPanX) * ease;
       state.panY = startPanY + (targetPanY - startPanY) * ease;
-      updateViewportTransform();
-      if (p < 1 && presentActive) presentCamRaf = requestAnimationFrame(tick);
-      else presentCamRaf = null;
+      updateViewportTransformFast();
+      if (p < 1 && presentActive) {
+        presentCamRaf = requestAnimationFrame(tick);
+      } else {
+        presentCamRaf = null;
+        updateViewportTransform();
+      }
     };
     presentCamRaf = requestAnimationFrame(tick);
   }
@@ -6186,12 +6648,20 @@
     return [];
   }
 
-  function animateFlowEdge(fromId, toId) {
+  function clearPresentFlowOverlay() {
+    overlayLayer.querySelectorAll('.present-flow-halo, .present-flow-trail, .present-flow-orb-halo, .present-flow-orb').forEach((el) => el.remove());
+  }
+
+  function animateFlowEdge(fromId, toId, onArrive) {
     if (presentEdgeRaf) cancelAnimationFrame(presentEdgeRaf);
-    overlayLayer.querySelectorAll('.present-flow-trail, .present-flow-orb').forEach((el) => el.remove());
+    clearPresentFlowOverlay();
 
     const edgeIds = findConnectingEdgeIds(fromId, toId);
-    if (edgeIds.length === 0) return;
+    if (edgeIds.length === 0) {
+      glideCameraToNode(toId);
+      if (typeof onArrive === 'function') onArrive(true);
+      return;
+    }
 
     const paths = [];
     for (const eid of edgeIds) {
@@ -6199,32 +6669,53 @@
       if (!srcPath) continue;
       const d = srcPath.getAttribute('d');
       if (!d) continue;
+      const halo = createSvgEl('path', { class: 'present-flow-halo', d });
       const trail = createSvgEl('path', { class: 'present-flow-trail', d });
+      overlayLayer.appendChild(halo);
       overlayLayer.appendChild(trail);
       const len = trail.getTotalLength ? trail.getTotalLength() : 0;
       if (len > 0) {
+        halo.style.strokeDasharray = `${len}`;
+        halo.style.strokeDashoffset = `${len}`;
         trail.style.strokeDasharray = `${len}`;
         trail.style.strokeDashoffset = `${len}`;
-        paths.push({ trail, len });
+        paths.push({ halo, trail, len });
       }
     }
-    if (paths.length === 0) return;
+    if (paths.length === 0) {
+      glideCameraToNode(toId);
+      if (typeof onArrive === 'function') onArrive(true);
+      return;
+    }
 
     const totalLen = paths.reduce((acc, p) => acc + p.len, 0);
-    const orb = createSvgEl('circle', { class: 'present-flow-orb', r: 6.5, cx: 0, cy: 0 });
+    const orbHalo = createSvgEl('circle', { class: 'present-flow-orb-halo', r: 12.5, cx: 0, cy: 0 });
+    const orb = createSvgEl('circle', { class: 'present-flow-orb', r: 6, cx: 0, cy: 0 });
+    overlayLayer.appendChild(orbHalo);
     overlayLayer.appendChild(orb);
+
+    if (presentCamRaf) { cancelAnimationFrame(presentCamRaf); presentCamRaf = null; }
+    const dstNode = getNode(toId);
+    const camTarget = dstNode ? computeCameraTargetForNode(dstNode) : null;
+    const startZoom = state.zoom;
+    const startPanX = state.panX;
+    const startPanY = state.panY;
 
     const t0 = performance.now();
     const dur = (PRESENT_SPEEDS[presentSpeed] || PRESENT_SPEEDS.normal).edge;
+    let arrived = false;
+
     const stepAnim = (now) => {
       const p = Math.min(1, (now - t0) / dur);
-      const ease = 1 - Math.pow(1 - p, 2.6);
+      const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
       let rem = ease * totalLen;
       let orbPt = null;
 
       for (const seg of paths) {
         const drawn = Math.max(0, Math.min(seg.len, rem));
-        seg.trail.style.strokeDashoffset = `${seg.len - drawn}`;
+        const off = `${seg.len - drawn}`;
+        seg.halo.style.strokeDashoffset = off;
+        seg.trail.style.strokeDashoffset = off;
         if (rem >= 0 && rem <= seg.len && seg.trail.getPointAtLength) {
           orbPt = seg.trail.getPointAtLength(drawn);
         }
@@ -6235,18 +6726,87 @@
         if (last.trail.getPointAtLength) orbPt = last.trail.getPointAtLength(last.len);
       }
       if (orbPt) {
+        orbHalo.setAttribute('cx', orbPt.x);
+        orbHalo.setAttribute('cy', orbPt.y);
         orb.setAttribute('cx', orbPt.x);
         orb.setAttribute('cy', orbPt.y);
+
+        // Smoothly follow the orb in real time and blend into final node framing
+        if (camTarget) {
+          const curZoom = startZoom + (camTarget.targetZoom - startZoom) * ease;
+          const orbPanX = camTarget.centerX - orbPt.x * curZoom;
+          const orbPanY = camTarget.centerY - orbPt.y * curZoom;
+          const linearPanX = startPanX + (camTarget.targetPanX - startPanX) * ease;
+          const linearPanY = startPanY + (camTarget.targetPanY - startPanY) * ease;
+          // Peak orb-tracking in the middle of the edge, settling cleanly onto the target node
+          const trackWeight = Math.sin(p * Math.PI) * 0.55;
+          state.zoom = curZoom;
+          state.panX = linearPanX * (1 - trackWeight) + orbPanX * trackWeight;
+          state.panY = linearPanY * (1 - trackWeight) + orbPanY * trackWeight;
+          updateViewportTransformFast();
+        }
+      }
+
+      if (!arrived && p >= 0.88) {
+        arrived = true;
+        if (typeof onArrive === 'function') onArrive(true);
       }
 
       if (p < 1 && presentActive) {
         presentEdgeRaf = requestAnimationFrame(stepAnim);
       } else {
+        orbHalo.remove();
         orb.remove();
         presentEdgeRaf = null;
+        if (camTarget) {
+          state.zoom = camTarget.targetZoom;
+          state.panX = camTarget.targetPanX;
+          state.panY = camTarget.targetPanY;
+          updateViewportTransform();
+        }
+        if (!arrived && typeof onArrive === 'function') onArrive(true);
       }
     };
     presentEdgeRaf = requestAnimationFrame(stepAnim);
+  }
+
+  function renderPresentCodePanel(activeNodeId) {
+    if (!presentCodeDrawer || presentCodeDrawer.classList.contains('hidden') || !presentCodeLines) return;
+    if (presentCodeLines.dataset.lang !== presentCodeLang || presentCodeLines.childElementCount === 0) {
+      const cfg = window.FlowSettings ? window.FlowSettings.get() : {};
+      const res = window.FlowCodegen?.generate ? window.FlowCodegen.generate(serializeDocument(), presentCodeLang, { decimalSeparator: cfg.decimalSeparator || '.', cMainStyle: cfg.cMainStyle || 'simple' }) : null;
+      presentCodeLines.dataset.lang = presentCodeLang;
+      presentCodeLines.innerHTML = '';
+      presentCodeLineMap = new Map();
+      if (!res || !res.ok) {
+        presentCodeLines.innerHTML = `<div class="small-muted" style="padding:12px">${res?.error || 'Codice non disponibile'}</div>`;
+        return;
+      }
+      if (res.lineMap) {
+        for (const [ln, nid] of Object.entries(res.lineMap)) {
+          if (!presentCodeLineMap.has(nid)) presentCodeLineMap.set(nid, []);
+          presentCodeLineMap.get(nid).push(Number(ln));
+        }
+      }
+      const lines = res.code.split('\n');
+      lines.forEach((txt, idx) => {
+        const row = document.createElement('div');
+        row.className = 'present-code-line';
+        row.dataset.ln = String(idx + 1);
+        row.innerHTML = `<span class="code-ln">${idx + 1}</span><span></span>`;
+        row.querySelector('span:last-child').textContent = txt;
+        presentCodeLines.appendChild(row);
+      });
+    }
+
+    const activeLines = new Set(presentCodeLineMap.get(activeNodeId) || []);
+    let firstActiveEl = null;
+    presentCodeLines.querySelectorAll('.present-code-line').forEach((el) => {
+      const isAct = activeLines.has(Number(el.dataset.ln));
+      el.classList.toggle('active', isAct);
+      if (isAct && !firstActiveEl) firstActiveEl = el;
+    });
+    if (firstActiveEl) firstActiveEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   function renderPresentStep(animateTransition = true) {
@@ -6255,70 +6815,196 @@
     const prevStep = presentIdx > 0 ? presentSteps[presentIdx - 1] : null;
     if (!step) return;
 
-    // Highlight active & visited nodes
-    const visitedIds = new Set(presentSteps.slice(0, presentIdx).map((s) => s.nodeId));
-    nodesLayer.querySelectorAll('.node-group').forEach((g) => {
-      const nid = g.dataset.nodeId;
-      g.classList.toggle('node-present-active', nid === step.nodeId);
-      g.classList.toggle('node-present-visited', nid !== step.nodeId && visitedIds.has(nid));
-    });
+    const commitArrival = (skipCamera = false) => {
+      if (!presentActive) return;
+      const visitedIds = new Set(presentSteps.slice(0, presentIdx).map((s) => s.nodeId));
+      nodesLayer.querySelectorAll('.node-group').forEach((g) => {
+        const nid = g.dataset.nodeId;
+        g.classList.toggle('node-present-active', nid === step.nodeId);
+        g.classList.toggle('node-present-visited', nid !== step.nodeId && visitedIds.has(nid));
+      });
 
-    if (presentStepCounter) {
-      const totalLabel = presentMode === 'structural' ? ` / ${presentSteps.length}` : '';
-      presentStepCounter.textContent = `Passo ${presentIdx + 1}${totalLabel}`;
-    }
+      if (presentStepCounter) {
+        const totalLabel = presentMode === 'structural' ? ` / ${presentSteps.length}` : '';
+        presentStepCounter.textContent = `Passo ${presentIdx + 1}${totalLabel}`;
+      }
 
-    const node = getNode(step.nodeId);
-    const info = describeNodeStep(node, step);
-    if (presentStepBadge) presentStepBadge.textContent = info.badge;
-    if (presentStepExpr) presentStepExpr.textContent = info.expr || '';
-    if (presentStepDesc) presentStepDesc.textContent = step.descOverride || info.desc;
+      const node = getNode(step.nodeId);
+      const info = describeNodeStep(node, step);
+      if (presentStepBadge) presentStepBadge.textContent = info.badge;
+      if (presentStepExpr) presentStepExpr.textContent = info.expr || '';
+      if (presentStepDesc) presentStepDesc.textContent = step.descOverride || info.desc;
 
-    // Input prompt inside Photomath card when waiting for input
-    const waitingInput = Boolean(step.waitingInput && presentIdx === presentSteps.length - 1);
-    presentInputForm?.classList.toggle('hidden', !waitingInput);
-    if (waitingInput && presentInputLabel && presentInputField) {
-      presentInputLabel.textContent = step.inputPrompt || 'Inserisci valore:';
-      presentInputField.value = '';
-      setTimeout(() => presentInputField.focus(), 40);
-    }
-
-    // Live variables drawer
-    if (presentVarsList) {
-      const vars = step.vars || [];
-      presentVarsList.innerHTML = '';
-      if (vars.length === 0) {
-        presentVarsList.innerHTML = '<div class="small-muted" style="padding:4px 6px">Nessuna variabile attiva</div>';
-      } else {
-        for (const v of vars) {
-          const row = document.createElement('div');
-          row.className = `present-var-row${v.changed ? ' changed' : ''}`;
-          row.innerHTML = `<span class="present-var-name"></span><span class="present-var-val"></span>`;
-          row.querySelector('.present-var-name').textContent = v.name;
-          row.querySelector('.present-var-val').textContent = String(v.value);
-          presentVarsList.appendChild(row);
+      if (presentOutputStrip && presentOutputLines) {
+        const outList = step.outputs || [];
+        presentOutputStrip.classList.toggle('hidden', outList.length === 0);
+        if (outList.length > 0) {
+          presentOutputLines.innerHTML = '';
+          outList.forEach((txt, idx) => {
+            const line = document.createElement('div');
+            line.className = `present-output-line${idx === outList.length - 1 ? ' latest' : ''}`;
+            line.textContent = txt;
+            presentOutputLines.appendChild(line);
+          });
+          presentOutputLines.scrollTop = presentOutputLines.scrollHeight;
         }
       }
-    }
 
-    // Photomath card slide animation
-    if (animateTransition && presentStepCard) {
-      presentStepCard.classList.remove('step-anim');
-      void presentStepCard.offsetWidth;
-      presentStepCard.classList.add('step-anim');
-    }
+      const waitingInput = Boolean(step.waitingInput && presentIdx === presentSteps.length - 1);
+      presentInputForm?.classList.toggle('hidden', !waitingInput);
+      if (waitingInput && presentInputLabel && presentInputField) {
+        presentInputLabel.textContent = step.inputPrompt || 'Inserisci valore:';
+        presentInputField.value = '';
+        setTimeout(() => presentInputField.focus(), 40);
+      }
 
-    if (presentBtnPrev) presentBtnPrev.disabled = presentIdx <= 0;
-    const isFinished = presentMode === 'structural'
-      ? presentIdx >= presentSteps.length - 1
-      : Boolean(step.finished && presentIdx === presentSteps.length - 1);
-    if (presentBtnNext) presentBtnNext.disabled = waitingInput || isFinished;
+      if (presentVarsList) {
+        const vars = step.vars || [];
+        const prevVarMap = new Map((prevStep?.vars || []).map((pv) => [pv.name, pv]));
+        presentVarsList.innerHTML = '';
+        if (vars.length === 0) {
+          presentVarsList.innerHTML = '<div class="small-muted" style="padding:4px 6px">Nessuna variabile attiva</div>';
+        } else {
+          for (const v of vars) {
+            const prevV = prevVarMap.get(v.name);
+            const isArr = Boolean(v.isArray && Array.isArray(v.rawValue));
+            const isCharBuf = isArr && v.type === 'CHAR';
 
-    glideCameraToNode(step.nodeId);
+            if (isArr && !isCharBuf) {
+              const is2D = v.rawValue.length > 0 && Array.isArray(v.rawValue[0]);
+              const box = document.createElement('div');
+              box.className = `present-var-array-wrap${v.changed ? ' changed' : ''}`;
+              const hdr = document.createElement('div');
+              hdr.className = 'present-var-array-head';
+              hdr.innerHTML = `<span class="present-var-name"></span><span class="present-var-len"></span>`;
+              hdr.querySelector('.present-var-name').textContent = v.name;
+              hdr.querySelector('.present-var-len').textContent = is2D
+                ? `[${v.rawValue.length}×${v.rawValue[0].length}]`
+                : `[${v.rawValue.length}]`;
+              box.appendChild(hdr);
+
+              if (is2D) {
+                const tbl = document.createElement('table');
+                tbl.className = 'present-var-matrix-tbl';
+                const cols = v.rawValue[0].length;
+                const thead = document.createElement('tr');
+                thead.innerHTML = `<th></th>${Array.from({ length: cols }, (_, c) => `<th>[${c}]</th>`).join('')}`;
+                tbl.appendChild(thead);
+                const prevMat = Array.isArray(prevV?.rawValue) ? prevV.rawValue : [];
+                v.rawValue.forEach((rowArr, r) => {
+                  const tr = document.createElement('tr');
+                  const th = document.createElement('th');
+                  th.textContent = `[${r}]`;
+                  tr.appendChild(th);
+                  (Array.isArray(rowArr) ? rowArr : []).forEach((cellVal, c) => {
+                    const td = document.createElement('td');
+                    const prevCell = Array.isArray(prevMat[r]) ? prevMat[r][c] : undefined;
+                    if (v.changed && prevCell !== undefined && String(prevCell) !== String(cellVal)) td.classList.add('changed');
+                    td.textContent = (cellVal === '' || cellVal === undefined || cellVal === null) ? '—' : String(cellVal);
+                    tr.appendChild(td);
+                  });
+                  tbl.appendChild(tr);
+                });
+                box.appendChild(tbl);
+                presentVarsList.appendChild(box);
+                continue;
+              }
+
+              const grid = document.createElement('div');
+              grid.className = 'present-var-array-grid';
+              const prevArr = Array.isArray(prevV?.rawValue) ? prevV.rawValue : [];
+              const maxShow = 8;
+              const renderCells = (limit) => {
+                grid.innerHTML = '';
+                const slice = v.rawValue.slice(0, limit);
+                slice.forEach((cellVal, idx) => {
+                  const cell = document.createElement('div');
+                  const cellChanged = v.changed && prevArr[idx] !== undefined && String(prevArr[idx]) !== String(cellVal);
+                  cell.className = `present-var-cell${cellChanged ? ' changed' : ''}`;
+                  const idxEl = document.createElement('span');
+                  idxEl.className = 'present-var-idx';
+                  idxEl.textContent = `[${idx}]`;
+                  const valEl = document.createElement('span');
+                  valEl.className = 'present-var-cell-val';
+                  valEl.textContent = (cellVal === '' || cellVal === undefined || cellVal === null) ? '—' : String(cellVal);
+                  cell.appendChild(idxEl);
+                  cell.appendChild(valEl);
+                  grid.appendChild(cell);
+                });
+              };
+              renderCells(Math.min(v.rawValue.length, maxShow));
+              box.appendChild(grid);
+
+              if (v.rawValue.length > maxShow) {
+                let expanded = false;
+                const moreBtn = document.createElement('button');
+                moreBtn.type = 'button';
+                moreBtn.className = 'present-var-more-btn';
+                moreBtn.textContent = `Mostra tutti (${v.rawValue.length})`;
+                moreBtn.addEventListener('click', () => {
+                  expanded = !expanded;
+                  renderCells(expanded ? v.rawValue.length : maxShow);
+                  moreBtn.textContent = expanded ? 'Mostra meno' : `Mostra tutti (${v.rawValue.length})`;
+                });
+                box.appendChild(moreBtn);
+              }
+              presentVarsList.appendChild(box);
+              continue;
+            }
+
+            const row = document.createElement('div');
+            row.className = `present-var-row${v.changed ? ' changed' : ''}`;
+            const nameEl = document.createElement('span');
+            nameEl.className = 'present-var-name';
+            nameEl.textContent = v.name;
+            const valEl = document.createElement('span');
+            valEl.className = 'present-var-val';
+            const displayVal = (v.value === '' || v.value === undefined || v.value === null)
+              ? (v.type === 'STRING' || v.type === 'CHAR' ? '""' : '—')
+              : String(v.value);
+            const prevVal = prevV ? String(prevV.value) : undefined;
+            if (v.changed && prevVal !== undefined && prevVal !== String(v.value)) {
+              const oldEl = document.createElement('span');
+              oldEl.className = 'present-var-old';
+              oldEl.textContent = prevVal === '' ? '""' : prevVal;
+              const arrEl = document.createElement('span');
+              arrEl.className = 'present-var-arrow';
+              arrEl.textContent = '→';
+              valEl.appendChild(oldEl);
+              valEl.appendChild(arrEl);
+              valEl.appendChild(document.createTextNode(displayVal));
+            } else if (displayVal === '—' || displayVal === '""') {
+              const emptyEl = document.createElement('span');
+              emptyEl.className = 'present-var-empty';
+              emptyEl.textContent = displayVal;
+              valEl.appendChild(emptyEl);
+            } else {
+              valEl.textContent = displayVal;
+            }
+            row.appendChild(nameEl);
+            row.appendChild(valEl);
+            presentVarsList.appendChild(row);
+          }
+        }
+      }
+
+      if (presentBtnPrev) presentBtnPrev.disabled = presentIdx <= 0;
+      const isFinished = presentMode === 'structural'
+        ? presentIdx >= presentSteps.length - 1
+        : Boolean(step.finished && presentIdx === presentSteps.length - 1);
+      if (presentBtnNext) presentBtnNext.disabled = waitingInput || isFinished;
+
+      renderPresentCodePanel(step.nodeId);
+      if (!skipCamera) glideCameraToNode(step.nodeId);
+    };
+
     if (animateTransition && prevStep && prevStep.nodeId !== step.nodeId) {
-      animateFlowEdge(prevStep.nodeId, step.nodeId);
+      // Update card, variables, output, and active block immediately so rapid clicking never drops updates or waits for orb arrival
+      commitArrival(true);
+      animateFlowEdge(prevStep.nodeId, step.nodeId, null);
     } else {
-      overlayLayer.querySelectorAll('.present-flow-trail, .present-flow-orb').forEach((el) => el.remove());
+      clearPresentFlowOverlay();
+      commitArrival(false);
     }
   }
 
@@ -6326,8 +7012,12 @@
     const watch = Array.isArray(st?.watch) ? st.watch : [];
     return watch.map((w) => ({
       name: w.name,
+      type: w.type || 'INT',
+      isArray: Boolean(w.isArray),
       value: String(w.value),
+      rawValue: w.rawValue,
       changed: Boolean(w.changed),
+      initialized: Boolean(w.initialized),
     }));
   }
 
@@ -6376,27 +7066,35 @@
     const changedVar = vars.find((v) => v.changed);
     const nodeId = st.lastNodeId || st.currentNodeId || prev?.nodeId;
 
+    const curNodeObj = getNode(nodeId);
+    const fnExplanation = curNodeObj ? explainStdFunctionsInExpr(curNodeObj.text, changedVar) : '';
+
     let lastLog = '';
     if (newOutLogs.length > 0) {
       lastLog = `Stampa: ${newOutLogs[newOutLogs.length - 1]}`;
     } else if (st.lastBranchResult) {
       const human = formatConditionHuman(st.lastBranchResult.cond, vars);
       lastLog = `${human} → ${st.lastBranchResult.result ? 'Vero (V)' : 'Falso (F)'}`;
+    } else if (fnExplanation) {
+      lastLog = fnExplanation;
     } else if (changedVar) {
       lastLog = `Aggiorna ${changedVar.name} = ${changedVar.value}`;
     }
     const inputName = st.pendingInput?.target || st.pendingInput?.rawTarget || 'valore';
-    if (st.status === 'waiting-input') lastLog = `In attesa di input per ${inputName}...`;
+    const inputPromptText = st.pendingInput?.prompt || `Inserisci ${inputName}:`;
+    if (st.status === 'waiting-input') lastLog = st.pendingInput?.prompt ? `${st.pendingInput.prompt} (in attesa di ${inputName})` : `In attesa di input per ${inputName}...`;
     if (st.status === 'finished') lastLog = 'Esecuzione completata con successo.';
     if (st.status === 'error') lastLog = st.errorMsg || 'Errore durante l\'esecuzione.';
 
+    const allOutputs = logs.filter((l) => l.kind === 'out').map((l) => l.text);
     presentSteps.push({
       nodeId,
       vars,
+      outputs: allOutputs,
       logLen: logs.length,
       lastLog,
       waitingInput: st.status === 'waiting-input',
-      inputPrompt: `Inserisci ${inputName}:`,
+      inputPrompt: inputPromptText,
       finished: st.status === 'finished' || st.status === 'error',
     });
     presentIdx = presentSteps.length - 1;
@@ -6437,23 +7135,21 @@
   }
 
   function syncPresentSpeedUI() {
-    presentSpeedGroup?.querySelectorAll('.present-speed-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.speed === presentSpeed);
-    });
+    if (presentBtnSpeed) {
+      presentBtnSpeed.textContent = PRESENT_SPEED_LABELS[presentSpeed] || '1x';
+    }
   }
 
-  presentSpeedGroup?.querySelectorAll('.present-speed-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.speed;
-      if (!PRESENT_SPEEDS[next]) return;
-      presentSpeed = next;
-      try { localStorage.setItem(PRESENT_SPEED_KEY, next); } catch (_) {}
-      syncPresentSpeedUI();
-      if (presentAutoTimer) {
-        stopPresentAuto();
-        togglePresentAuto();
-      }
-    });
+  presentBtnSpeed?.addEventListener('click', () => {
+    const idx = PRESENT_SPEED_ORDER.indexOf(presentSpeed);
+    const next = PRESENT_SPEED_ORDER[(idx + 1) % PRESENT_SPEED_ORDER.length];
+    presentSpeed = next;
+    try { localStorage.setItem(PRESENT_SPEED_KEY, next); } catch (_) {}
+    syncPresentSpeedUI();
+    if (presentAutoTimer) {
+      stopPresentAuto();
+      togglePresentAuto();
+    }
   });
 
   function openPresentationMode() {
@@ -6485,14 +7181,18 @@
     if (simRes && simRes.ok) {
       presentMode = 'sim';
       presentSim = simRes;
-      const st = presentSim.getState();
+      // Consume the initial Start node immediately so Step 1 is already "Inizio" and pressing "Avanti" moves right away to the next block
+      const st0 = presentSim.getState();
+      const startId = st0.currentNodeId || buildStructuralWalkOrder()[0];
+      const stAfterStart = presentSim.step();
       presentSteps = [{
-        nodeId: st.currentNodeId || buildStructuralWalkOrder()[0],
-        vars: snapshotSimVars(st),
-        logLen: (st.consoleLog || []).length,
-        lastLog: 'Avvio dell\'esecuzione passo-passo.',
-        waitingInput: false,
-        finished: false,
+        nodeId: stAfterStart.lastNodeId || startId,
+        vars: snapshotSimVars(stAfterStart),
+        outputs: (stAfterStart.consoleLog || []).filter((l) => l.kind === 'out').map((l) => l.text),
+        logLen: (stAfterStart.consoleLog || []).length,
+        lastLog: 'Avvio dell\'algoritmo.',
+        waitingInput: stAfterStart.status === 'waiting-input',
+        finished: stAfterStart.status === 'finished' || stAfterStart.status === 'error',
       }];
       presentVarsDrawer?.classList.remove('hidden');
       presentBtnVars?.classList.add('active');
@@ -6536,9 +7236,13 @@
     if (presentEdgeRaf) { cancelAnimationFrame(presentEdgeRaf); presentEdgeRaf = null; }
     presentActive = false;
     presentSim = null;
+    setPresentLaser(false);
+    presentCodeDrawer?.classList.add('hidden');
+    presentBtnCode?.classList.remove('active');
+    if (presentCodeLines) presentCodeLines.innerHTML = '';
     document.body.classList.remove('present-mode');
     presentHud?.classList.add('hidden');
-    overlayLayer.querySelectorAll('.present-flow-trail, .present-flow-orb').forEach((el) => el.remove());
+    clearPresentFlowOverlay();
     nodesLayer.querySelectorAll('.node-group').forEach((g) => {
       g.classList.remove('node-present-active', 'node-present-visited');
     });
@@ -6550,7 +7254,37 @@
     }
   }
 
+  function avoidCodeVarsOverlap() {
+    if (!presentVarsDrawer || !presentCodeDrawer) return;
+    if (presentVarsDrawer.classList.contains('hidden') || presentCodeDrawer.classList.contains('hidden')) return;
+    const vRect = presentVarsDrawer.getBoundingClientRect();
+    const cRect = presentCodeDrawer.getBoundingClientRect();
+    const overlaps = !(vRect.right <= cRect.left + 4 || vRect.left >= cRect.right - 4 || vRect.bottom <= cRect.top + 4 || vRect.top >= cRect.bottom - 4);
+    if (overlaps) {
+      const w = presentVarsDrawer.offsetWidth || 240;
+      const targetLeft = clamp(cRect.left - w - 14, 12, window.innerWidth - w - 12);
+      presentVarsDrawer.style.left = `${targetLeft}px`;
+      presentVarsDrawer.style.right = 'auto';
+    }
+  }
+
   btnPresent?.addEventListener('click', openPresentationMode);
+  presentBtnRestart?.addEventListener('click', () => {
+    if (!presentActive) return;
+    stopPresentAuto();
+    const savedView = presentSavedView;
+    const codeWasOpen = presentCodeDrawer && !presentCodeDrawer.classList.contains('hidden');
+    openPresentationMode();
+    presentSavedView = savedView;
+    if (codeWasOpen && presentCodeDrawer) {
+      presentCodeDrawer.classList.remove('hidden');
+      presentBtnCode?.classList.add('active');
+      requestAnimationFrame(() => {
+        avoidCodeVarsOverlap();
+        if (presentSteps[presentIdx]) renderPresentCodePanel(presentSteps[presentIdx].nodeId);
+      });
+    }
+  });
   presentBtnExit?.addEventListener('click', closePresentationMode);
   presentBtnNext?.addEventListener('click', () => { stopPresentAuto(); presentAdvance(); });
   presentBtnPrev?.addEventListener('click', presentPrev);
@@ -6558,7 +7292,146 @@
   presentBtnVars?.addEventListener('click', () => {
     const show = presentVarsDrawer?.classList.toggle('hidden') === false;
     presentBtnVars?.classList.toggle('active', show);
+    if (show) requestAnimationFrame(avoidCodeVarsOverlap);
   });
+  presentBtnCode?.addEventListener('click', () => {
+    const show = presentCodeDrawer?.classList.toggle('hidden') === false;
+    presentBtnCode?.classList.toggle('active', show);
+    if (show) {
+      requestAnimationFrame(avoidCodeVarsOverlap);
+      if (presentSteps[presentIdx]) {
+        renderPresentCodePanel(presentSteps[presentIdx].nodeId);
+        glideCameraToNode(presentSteps[presentIdx].nodeId);
+      }
+    }
+  });
+  presentCodeTabs?.querySelectorAll('.present-code-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      presentCodeLang = tab.dataset.lang === 'python' ? 'python' : 'c';
+      presentCodeTabs.querySelectorAll('.present-code-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      if (presentCodeLines) presentCodeLines.innerHTML = '';
+      if (presentSteps[presentIdx]) renderPresentCodePanel(presentSteps[presentIdx].nodeId);
+    });
+  });
+
+  // Persistent Whiteboard (Colors, Thickness, Eraser, Undo, Clear)
+  let inkStrokes = [];
+  let inkActiveStroke = null;
+  let inkColor = '#ef4444';
+  let inkSize = 5;
+  let inkEraserMode = false;
+
+  function redrawInkCanvas() {
+    if (!presentInkCanvas) return;
+    const ctx = presentInkCanvas.getContext('2d');
+    const w = presentInkCanvas.width;
+    const h = presentInkCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    for (const st of inkStrokes) {
+      if (st.pts.length === 0) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (st.eraser) {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+        ctx.lineWidth = Math.max(16, st.size * 3.5);
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = st.size;
+      }
+      ctx.beginPath();
+      if (st.pts.length === 1) {
+        ctx.arc(st.pts[0].x, st.pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+      } else {
+        ctx.moveTo(st.pts[0].x, st.pts[0].y);
+        for (let i = 1; i < st.pts.length; i++) ctx.lineTo(st.pts[i].x, st.pts[i].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function setPresentLaser(on) {
+    presentLaserActive = Boolean(on);
+    presentBtnLaser?.classList.toggle('active', presentLaserActive);
+    presentInkCanvas?.classList.toggle('hidden', !presentLaserActive);
+    presentInkToolbar?.classList.toggle('hidden', !presentLaserActive);
+    if (presentLaserActive && presentInkCanvas) {
+      if (presentInkCanvas.width !== window.innerWidth || presentInkCanvas.height !== window.innerHeight) {
+        presentInkCanvas.width = window.innerWidth;
+        presentInkCanvas.height = window.innerHeight;
+      }
+      redrawInkCanvas();
+    } else {
+      inkActiveStroke = null;
+      if (!presentActive) {
+        inkStrokes = [];
+        redrawInkCanvas();
+      }
+    }
+  }
+
+  presentInkColors?.querySelectorAll('.ink-color-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      inkColor = btn.dataset.color || '#ef4444';
+      inkEraserMode = false;
+      presentInkEraser?.classList.remove('active');
+      presentInkColors.querySelectorAll('.ink-color-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  presentInkSizes?.querySelectorAll('.ink-size-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      inkSize = Number(btn.dataset.size) || 5;
+      presentInkSizes.querySelectorAll('.ink-size-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  presentInkEraser?.addEventListener('click', () => {
+    inkEraserMode = !inkEraserMode;
+    presentInkEraser.classList.toggle('active', inkEraserMode);
+  });
+
+  presentInkUndo?.addEventListener('click', () => {
+    if (inkStrokes.length > 0) {
+      inkStrokes.pop();
+      redrawInkCanvas();
+    }
+  });
+
+  presentInkClear?.addEventListener('click', () => {
+    inkStrokes = [];
+    inkActiveStroke = null;
+    redrawInkCanvas();
+  });
+
+  presentBtnLaser?.addEventListener('click', () => setPresentLaser(!presentLaserActive));
+  presentInkCanvas?.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    presentInkCanvas.setPointerCapture(e.pointerId);
+    const pt = { x: e.clientX, y: e.clientY };
+    inkActiveStroke = { pts: [pt], color: inkColor, size: inkSize, eraser: inkEraserMode };
+    inkStrokes.push(inkActiveStroke);
+    redrawInkCanvas();
+  });
+  presentInkCanvas?.addEventListener('pointermove', (e) => {
+    if (!inkActiveStroke) return;
+    inkActiveStroke.pts.push({ x: e.clientX, y: e.clientY });
+    redrawInkCanvas();
+  });
+  const endInkStroke = (e) => {
+    if (inkActiveStroke) {
+      inkActiveStroke = null;
+    }
+    try { presentInkCanvas?.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  presentInkCanvas?.addEventListener('pointerup', endInkStroke);
+  presentInkCanvas?.addEventListener('pointercancel', endInkStroke);
   presentBtnFit?.addEventListener('click', () => {
     stopPresentAuto();
     zoomToFit();
@@ -7683,7 +8556,9 @@
       { title: 'Mostra / Nascondi Codice Live affiancato', group: 'Codice', run: () => { showEditorView(); setCodePaneOpen(codePane?.classList.contains('hidden')); } },
       { title: 'Importa Codice (C / Python) → Flowchart', group: 'Codice', run: openImportCodeModal },
       { title: 'Riordina automaticamente (Auto-Layout)', group: 'Layout', kbd: 'Ctrl+Shift+L', run: autoLayoutFlowchart },
-      { title: 'Cambia sfondo: Puntini / Quadretti / Bianco', group: 'Vista', run: () => document.getElementById('sidebar-btn-grid')?.click() },
+      { title: 'Cambia sfondo: Puntini / Quadretti / Bianco', group: 'Vista', run: cycleGridStyle },
+      { title: 'Mostra / Nascondi Proprietà blocco', group: 'Vista', run: () => document.getElementById('inspector')?.classList.toggle('hidden') },
+      { title: 'Ripeti Questionario iniziale', group: 'Sistema', run: () => window.FlowSettings?.openOnboarding() },
       { title: 'Cambia tema Chiaro / Scuro', group: 'Aspetto', run: () => {
         if (!window.FlowSettings) return;
         const next = window.FlowSettings.resolveTheme() === 'dark' ? 'light' : 'dark';
@@ -7716,7 +8591,15 @@
     if (!cmdPaletteList || !cmdPaletteInput) return;
     const q = cmdPaletteInput.value.trim().toLowerCase();
     const all = getCommandEntries();
-    cmdFiltered = q ? all.filter((c) => `${c.title} ${c.group}`.toLowerCase().includes(q)) : all;
+    const icons = {
+      Navigazione: '🏠', Esecuzione: '▶', Codice: '💻', Layout: '✨',
+      Vista: '👁', Aspetto: '🎨', Esporta: '📤', Note: '📝',
+      Sistema: '⚙', File: '📁', 'Aggiungi blocco': '＋',
+    };
+    // When empty, show curated essential groups first (not an overwhelming wall of blocks)
+    cmdFiltered = q
+      ? all.filter((c) => `${c.title} ${c.group}`.toLowerCase().includes(q))
+      : all.filter((c) => c.group !== 'Aggiungi blocco');
     cmdActiveIdx = clamp(cmdActiveIdx, 0, Math.max(0, cmdFiltered.length - 1));
 
     cmdPaletteList.innerHTML = '';
@@ -7724,21 +8607,39 @@
       cmdPaletteList.innerHTML = '<div class="cmd-empty">Nessun comando trovato.</div>';
       return;
     }
+
+    // Group visually by category so it is calm and easy to scan
+    const groups = new Map();
     cmdFiltered.forEach((item, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cmd-item${idx === cmdActiveIdx ? ' active' : ''}`;
-      btn.innerHTML = `<span class="cmd-item-main"><span class="cmd-group">${item.group}</span><span>${item.title}</span></span>${item.kbd ? `<kbd>${item.kbd}</kbd>` : ''}`;
-      btn.addEventListener('mouseenter', () => {
-        cmdActiveIdx = idx;
-        cmdPaletteList.querySelectorAll('.cmd-item').forEach((el, j) => el.classList.toggle('active', j === idx));
-      });
-      btn.addEventListener('click', () => {
-        closeCommandPalette();
-        item.run();
-      });
-      cmdPaletteList.appendChild(btn);
+      if (!groups.has(item.group)) groups.set(item.group, []);
+      groups.get(item.group).push({ item, idx });
     });
+
+    for (const [grpName, entries] of groups.entries()) {
+      const hdr = document.createElement('div');
+      hdr.className = 'cmd-section-hdr';
+      hdr.textContent = grpName;
+      cmdPaletteList.appendChild(hdr);
+
+      for (const { item, idx } of entries) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cmd-item${idx === cmdActiveIdx ? ' active' : ''}`;
+        btn.dataset.cmdIdx = String(idx);
+        const ico = icons[item.group] || '•';
+        btn.innerHTML = `<span class="cmd-item-main"><span class="cmd-icon-badge">${ico}</span><span></span></span>${item.kbd ? `<kbd>${item.kbd}</kbd>` : ''}`;
+        btn.querySelector('.cmd-item-main > span:last-child').textContent = item.title;
+        btn.addEventListener('mouseenter', () => {
+          cmdActiveIdx = idx;
+          cmdPaletteList.querySelectorAll('.cmd-item').forEach((el) => el.classList.toggle('active', Number(el.dataset.cmdIdx) === idx));
+        });
+        btn.addEventListener('click', () => {
+          closeCommandPalette();
+          item.run();
+        });
+        cmdPaletteList.appendChild(btn);
+      }
+    }
   }
 
   function openCommandPalette() {
