@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -1172,12 +1172,27 @@
           {
             title: isIt ? 'Ripristina impostazioni' : 'Reset settings',
             desc: '',
-            control: makeButton(t('resetBtn'), () => {
-              if (!confirm(isIt ? 'Ripristinare tutte le impostazioni?' : 'Reset all settings?')) return;
-              settings = deepMerge(DEFAULT_SETTINGS, null);
-              defaultDirHandle = null;
-              saveSettings(); applyVisualSettings(); renderSettingsModal(true);
-            }),
+            control: (() => {
+              let armed = false;
+              let timer = null;
+              const btn = makeButton(t('resetBtn'), () => {
+                if (!armed) {
+                  armed = true;
+                  btn.textContent = isIt ? 'Sicuro? Clicca di nuovo' : 'Sure? Click again';
+                  btn.style.color = '#ef4444';
+                  clearTimeout(timer);
+                  timer = setTimeout(() => { armed = false; btn.textContent = t('resetBtn'); btn.style.color = ''; }, 4000);
+                  return;
+                }
+                clearTimeout(timer);
+                settings = deepMerge(DEFAULT_SETTINGS, null);
+                settings.onboardingDone = true;
+                defaultDirHandle = null;
+                saveSettings(); applyVisualSettings(); renderSettingsModal(true);
+                if (hooks.showToast) hooks.showToast(isIt ? 'Impostazioni ripristinate' : 'Settings reset');
+              });
+              return btn;
+            })(),
           },
         ],
       },

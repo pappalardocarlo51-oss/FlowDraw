@@ -4169,7 +4169,7 @@
         loadDocumentObject(parsed, true);
         showToast(`Aperto: ${file.name}`);
       } catch (_) {
-        alert('Impossibile aprire il file: assicurati che sia un file .flowdraw o .json valido.');
+        showToast('Impossibile aprire il file: usa un file .flowdraw o .json valido.');
       }
     };
     reader.readAsText(file);
@@ -8039,7 +8039,8 @@
       });
       row.querySelector('.rail-folder-del').addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!confirm(`Eliminare la cartella "${fld.name}"? I progetti resteranno in Home.`)) return;
+        const backupFolder = { ...fld };
+        const backupMap = { ...homeMeta.projectFolders };
         homeMeta.folders = homeMeta.folders.filter((f) => f.id !== fld.id);
         for (const [k, v] of Object.entries(homeMeta.projectFolders)) {
           if (v === fld.id) delete homeMeta.projectFolders[k];
@@ -8047,6 +8048,15 @@
         if (homeActiveTab === `folder:${fld.id}`) homeActiveTab = 'projects';
         saveHomeMeta();
         renderHomeView();
+        showToast(`Cartella "${backupFolder.name}" eliminata`, {
+          label: 'Annulla',
+          onClick: () => {
+            homeMeta.folders.push(backupFolder);
+            homeMeta.projectFolders = backupMap;
+            saveHomeMeta();
+            renderHomeView();
+          },
+        });
       });
       railFoldersList.appendChild(row);
     });
@@ -8279,7 +8289,9 @@
           showToast('Progetto duplicato');
         };
         const doDel = () => {
-          if (!confirm(`Eliminare "${proj.title || 'questo progetto'}"?`)) return;
+          const backupProj = JSON.parse(JSON.stringify(proj));
+          const prevFolder = homeMeta.projectFolders[proj.docId];
+          const wasFav = homeMeta.favorites.includes(proj.docId);
           const list = getLibrary().filter((p) => p.docId !== proj.docId);
           setLibrary(list);
           delete homeMeta.projectFolders[proj.docId];
@@ -8287,6 +8299,18 @@
           saveHomeMeta();
           window.FlowCollab?.deleteNativeProject?.(proj.docId);
           renderHomeView();
+          showToast(`"${backupProj.title || 'Progetto'}" eliminato`, {
+            label: 'Annulla',
+            onClick: () => {
+              const cur = getLibrary().filter((p) => p.docId !== backupProj.docId);
+              cur.unshift(backupProj);
+              setLibrary(cur);
+              if (prevFolder) homeMeta.projectFolders[backupProj.docId] = prevFolder;
+              if (wasFav && !homeMeta.favorites.includes(backupProj.docId)) homeMeta.favorites.push(backupProj.docId);
+              saveHomeMeta();
+              renderHomeView();
+            },
+          });
         };
 
         if (homeMeta.viewMode === 'list') {
