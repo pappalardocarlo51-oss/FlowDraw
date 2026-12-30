@@ -2987,6 +2987,13 @@
     });
   });
 
+  // Suppress native browser right-click menu outside text inputs/textareas
+  document.addEventListener('contextmenu', (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    e.preventDefault();
+  });
+
   document.addEventListener('pointerdown', (e) => {
     if (!quickMenuContext) return;
     if (e.target.closest && (e.target.closest('#port-quick-menu') || e.target.classList.contains('port'))) return;
@@ -8097,6 +8104,13 @@
       { label: 'Adatta alla finestra', kbd: 'Ctrl+0', action: zoomToFit }
     );
     openContextMenu(e.clientX, e.clientY, items);
+  });
+
+  // Suppress native browser right-click menu outside text inputs/textareas
+  document.addEventListener('contextmenu', (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    e.preventDefault();
   });
 
   document.addEventListener('pointerdown', (e) => {

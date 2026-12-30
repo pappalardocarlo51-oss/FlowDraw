@@ -6869,3 +6869,120 @@ textarea:focus-visible {
   color: #dc2626;
   border-color: rgba(220, 38, 38, 0.45);
 }
+
+/* =========================================================================
+   CINEMA-GRADE PRESENTATION MODE & FLUID APP MICRO-ANIMATIONS
+   ========================================================================= */
+@keyframes presentTopIn {
+  from { opacity: 0; transform: translateY(-14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes presentCardEnter {
+  from { opacity: 0; transform: translateY(18px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes presentNodeGlow {
+  0%, 100% { filter: drop-shadow(0 0 0px rgba(37, 99, 235, 0)); }
+  50%      { filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.55)); }
+}
+
+@keyframes presentEdgeFlow {
+  from { stroke-dashoffset: 24; }
+  to   { stroke-dashoffset: 0; }
+}
+
+/* Spotlight focus on canvas during Presentation Mode */
+body.present-mode .node-group {
+  transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.present-mode .node-group:not(.node-present-active):not(.node-present-visited) {
+  opacity: 0.45;
+}
+body.present-mode .node-group.node-present-visited {
+  opacity: 0.86;
+}
+body.present-mode .node-group.node-present-active {
+  opacity: 1;
+  animation: presentNodeGlow 2.2s ease-in-out infinite;
+}
+body.present-mode .edge-group.edge-present-active path.edge-path {
+  stroke-dasharray: 8 4;
+  animation: presentEdgeFlow 0.75s linear infinite;
+}
+
+/* Choreographed Presentation HUD entrance */
+.present-hud:not(.hidden) .present-top-bar {
+  animation: presentTopIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.present-hud:not(.hidden) .present-step-card {
+  animation: presentCardEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  border-color: rgba(37, 99, 235, 0.28);
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.26), 0 0 0 1px rgba(59, 130, 246, 0.1);
+}
+[data-theme="dark"] .present-hud:not(.hidden) .present-step-card {
+  border-color: rgba(59, 130, 246, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(59, 130, 246, 0.18);
+}
+
+.present-nav-btn,
+.present-icon-btn {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.present-nav-btn:hover:not(:disabled),
+.present-icon-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.present-nav-btn:active:not(:disabled),
+.present-icon-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Subtle tactile micro-interactions across the whole app */
+.tool-btn,
+.shape-item,
+.quick-tile,
+.school-preset-btn,
+.classroom-role-btn,
+.classroom-mini-btn {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.16s ease;
+}
+.tool-btn:active:not(:disabled),
+.shape-item:active,
+.quick-tile:active,
+.school-preset-btn:active,
+.classroom-role-btn:active,
+.classroom-mini-btn:active {
+  transform: scale(0.97);
+}
+.quick-tile:hover,
+.shape-item:hover {
+  transform: translateY(-1px);
+}
+.home-card {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.18s ease;
+}
+.home-card:hover {
+  transform: translateY(-2px);
+}
+
+/* Respect Reduced Motion preference */
+@media (prefers-reduced-motion: reduce) {
+  body.present-mode .node-group.node-present-active,
+  body.present-mode .edge-group.edge-present-active path.edge-path,
+  .present-hud .present-top-bar,
+  .present-hud .present-step-card {
+    animation: none !important;
+  }
+  .present-progress-fill,
+  .tool-btn, .shape-item, .quick-tile, .home-card, .present-nav-btn, .present-icon-btn {
+    transition: none !important;
+  }
+}
+[data-reduced-motion="true"] body.present-mode .node-group.node-present-active,
+[data-reduced-motion="true"] body.present-mode .edge-group.edge-present-active path.edge-path,
+[data-reduced-motion="true"] .present-hud .present-top-bar,
+[data-reduced-motion="true"] .present-hud .present-step-card {
+  animation: none !important;
+}
