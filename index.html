@@ -329,6 +329,15 @@
             <span>Ciclo For</span>
           </div>
 
+          <div class="shape-item" draggable="true" data-shape="call" title="Sottoprogramma / Funzione">
+            <svg viewBox="0 0 64 42">
+              <rect x="6" y="7" width="52" height="28" rx="2" fill="#f0fdfa" stroke="#0d9488" stroke-width="2.5"/>
+              <line x1="14" y1="7" x2="14" y2="35" stroke="#0d9488" stroke-width="2"/>
+              <line x1="50" y1="7" x2="50" y2="35" stroke="#0d9488" stroke-width="2"/>
+            </svg>
+            <span>Funzione</span>
+          </div>
+
           <div class="shape-item" draggable="true" data-shape="connector" title="Connettore">
             <svg viewBox="0 0 64 42">
               <circle cx="32" cy="21" r="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.5"/>
@@ -398,6 +407,12 @@
 
       <!-- Canvas Area -->
       <main class="canvas-wrapper" id="canvas-wrapper">
+        <!-- Multi-Tab Subprograms Bar (main + functions) -->
+        <div id="subprogram-tabs-bar" class="subprogram-tabs-bar" aria-label="Sottoprogrammi">
+          <div id="subprogram-tabs-list" class="subprogram-tabs-list"></div>
+          <button type="button" id="btn-add-subprogram" class="subprogram-add-btn" title="Aggiungi funzione / sottoprogramma">+ Funzione</button>
+        </div>
+
         <!-- Collapsible Problem Statement Compartment -->
         <section id="traccia-compartment" class="traccia-compartment mode-top collapsed">
           <div class="traccia-bar">
@@ -485,7 +500,9 @@
           <div class="sim-controls">
             <button type="button" class="tool-btn primary" id="sim-btn-play" title="Esegui">▶ Esegui</button>
             <button type="button" class="tool-btn" id="sim-btn-pause" title="Pausa" disabled>⏸ Pausa</button>
+            <button type="button" class="tool-btn" id="sim-btn-step-back" title="Passo precedente (Step-back)" disabled>⏮ Indietro</button>
             <button type="button" class="tool-btn" id="sim-btn-step" title="Passo successivo">⏭ Passo</button>
+            <button type="button" class="tool-btn" id="sim-btn-continue-bp" title="Continua fino al prossimo breakpoint">⏭● Breakpoint</button>
             <button type="button" class="tool-btn" id="sim-btn-reset" title="Riavvia">↺ Riavvia</button>
             <label class="sim-speed-wrap" title="Velocità">
               <span>Velocità</span>
@@ -507,8 +524,18 @@
               <div id="sim-console" class="sim-console"></div>
             </div>
             <div class="sim-col sim-watch-col">
-              <div class="sim-col-title">Variabili</div>
+              <div class="sim-col-title sim-watch-tabs">
+                <div class="sim-subtabs">
+                  <button type="button" class="sim-subtab active" id="sim-tab-vars">Variabili</button>
+                  <button type="button" class="sim-subtab" id="sim-tab-trace">Tabella di Traccia</button>
+                </div>
+                <div class="sim-trace-actions hidden" id="sim-trace-actions">
+                  <button type="button" class="tool-btn" id="btn-trace-csv" title="Esporta Tabella di Traccia in CSV">CSV</button>
+                  <button type="button" class="tool-btn" id="btn-trace-png" title="Esporta Tabella di Traccia in PNG">PNG</button>
+                </div>
+              </div>
               <div id="sim-watch" class="sim-watch"></div>
+              <div id="sim-trace-wrap" class="sim-trace-wrap hidden"></div>
             </div>
           </div>
         </section>
@@ -671,6 +698,7 @@
           </div>
           <div class="code-practice-actions hidden" id="code-practice-actions">
             <button type="button" class="tool-btn icon-only" id="btn-reset-skeleton" title="Ripristina scheletro">↺</button>
+            <button type="button" class="tool-btn" id="btn-run-practice-code" title="Esegui il tuo codice nella console">▶ Esegui</button>
             <button type="button" class="tool-btn primary" id="btn-check-code">Controlla</button>
           </div>
         </div>
@@ -701,6 +729,18 @@
             </div>
           </div>
           <div id="code-check-output" class="code-check-output hidden"></div>
+          <div id="code-practice-console" class="code-practice-console hidden">
+            <div class="practice-console-head">
+              <span>Console esecuzione</span>
+              <button type="button" class="modal-close" id="btn-close-practice-console" aria-label="Chiudi console">&times;</button>
+            </div>
+            <div id="practice-console-log" class="practice-console-log"></div>
+            <form id="practice-console-input-form" class="practice-console-input-form hidden">
+              <label id="practice-console-input-label" for="practice-console-input">Input:</label>
+              <input type="text" id="practice-console-input" autocomplete="off" placeholder="Scrivi valore e premi Invio..." />
+              <button type="submit" class="tool-btn primary">Invia</button>
+            </form>
+          </div>
         </div>
       </aside>
 
@@ -768,6 +808,7 @@
               <option value="output">Output</option>
               <option value="diamond">Condizione</option>
               <option value="for">Ciclo For</option>
+              <option value="call">Sottoprogramma</option>
               <option value="connector">Connettore</option>
               <option value="prompt">Testo libero</option>
               <option value="note">Nota</option>
@@ -1024,7 +1065,7 @@
     <div class="modal-card onboarding-card">
       <div class="onboarding-header">
         <div>
-          <span class="onboarding-step-pill" id="onboarding-step-pill">Passo 1 di 4</span>
+          <span class="onboarding-step-pill" id="onboarding-step-pill">Passo 1 di 6</span>
           <h3 id="onboarding-title">Benvenuto in FlowDraw!</h3>
           <p id="onboarding-subtitle" class="onboarding-subtitle">Personalizziamo l'app in base a quello che stai studiando.</p>
         </div>
@@ -1042,12 +1083,22 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
+  <script src="src/i18n.js"></script>
   <script src="settings.js"></script>
   <script src="codegen.js"></script>
   <script src="simulator.js"></script>
   <script src="checker.js"></script>
   <script src="examples.js"></script>
   <script src="collab.js"></script>
+  <script src="src/state.js"></script>
+  <script src="src/router.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/interactions.js"></script>
+  <script src="src/codepane.js"></script>
+  <script src="src/simulator-ui.js"></script>
+  <script src="src/present.js"></script>
+  <script src="src/home.js"></script>
+  <script src="src/commands.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

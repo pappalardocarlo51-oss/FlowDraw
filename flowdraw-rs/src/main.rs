@@ -1,10 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 use tao::{
     dpi::LogicalSize,
@@ -30,6 +36,16 @@ const ASSET_SIMULATOR_JS: &[u8] = include_bytes!("../../simulator.js");
 const ASSET_CHECKER_JS: &[u8] = include_bytes!("../../checker.js");
 const ASSET_SETTINGS_JS: &[u8] = include_bytes!("../../settings.js");
 const ASSET_EXAMPLES_JS: &[u8] = include_bytes!("../../examples.js");
+const ASSET_SRC_I18N_JS: &[u8] = include_bytes!("../../src/i18n.js");
+const ASSET_SRC_STATE_JS: &[u8] = include_bytes!("../../src/state.js");
+const ASSET_SRC_ROUTER_JS: &[u8] = include_bytes!("../../src/router.js");
+const ASSET_SRC_RENDERER_JS: &[u8] = include_bytes!("../../src/renderer.js");
+const ASSET_SRC_INTERACTIONS_JS: &[u8] = include_bytes!("../../src/interactions.js");
+const ASSET_SRC_CODEPANE_JS: &[u8] = include_bytes!("../../src/codepane.js");
+const ASSET_SRC_SIMULATOR_UI_JS: &[u8] = include_bytes!("../../src/simulator-ui.js");
+const ASSET_SRC_PRESENT_JS: &[u8] = include_bytes!("../../src/present.js");
+const ASSET_SRC_HOME_JS: &[u8] = include_bytes!("../../src/home.js");
+const ASSET_SRC_COMMANDS_JS: &[u8] = include_bytes!("../../src/commands.js");
 
 enum AppCommand {
     SetTitle(String),
@@ -43,6 +59,7 @@ enum AppCommand {
     UpdateError(String),
     PublishDone(bool, String),
     FileSaved(String, String),
+    LanServerStatus(bool, String, u16),
 }
 
 fn user_projects_workspace_dir() -> PathBuf {
@@ -176,6 +193,16 @@ fn serve_embedded_asset(path: &str) -> Response<std::borrow::Cow<'static, [u8]>>
         "checker.js" => ("application/javascript; charset=utf-8", ASSET_CHECKER_JS),
         "settings.js" => ("application/javascript; charset=utf-8", ASSET_SETTINGS_JS),
         "examples.js" => ("application/javascript; charset=utf-8", ASSET_EXAMPLES_JS),
+        "src/i18n.js" => ("application/javascript; charset=utf-8", ASSET_SRC_I18N_JS),
+        "src/state.js" => ("application/javascript; charset=utf-8", ASSET_SRC_STATE_JS),
+        "src/router.js" => ("application/javascript; charset=utf-8", ASSET_SRC_ROUTER_JS),
+        "src/renderer.js" => ("application/javascript; charset=utf-8", ASSET_SRC_RENDERER_JS),
+        "src/interactions.js" => ("application/javascript; charset=utf-8", ASSET_SRC_INTERACTIONS_JS),
+        "src/codepane.js" => ("application/javascript; charset=utf-8", ASSET_SRC_CODEPANE_JS),
+        "src/simulator-ui.js" => ("application/javascript; charset=utf-8", ASSET_SRC_SIMULATOR_UI_JS),
+        "src/present.js" => ("application/javascript; charset=utf-8", ASSET_SRC_PRESENT_JS),
+        "src/home.js" => ("application/javascript; charset=utf-8", ASSET_SRC_HOME_JS),
+        "src/commands.js" => ("application/javascript; charset=utf-8", ASSET_SRC_COMMANDS_JS),
         _ => {
             return Response::builder()
                 .status(StatusCode::NOT_FOUND)
@@ -592,6 +619,8 @@ fn main() -> wry::Result<()> {
         }
     }
 
+    let lan_running_ipc = Arc::new(AtomicBool::new(false));
+
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_custom_protocol("flowdraw".into(), |_webview_id, request| {
             serve_embedded_asset(request.uri().path())
@@ -754,6 +783,19 @@ fn main() -> wry::Result<()> {
                         let _ = fs::remove_file(&school_lock_ipc);
                     }
                 }
+                Some("start_lan_server") => {
+                    if !lan_running_ipc.swap(true, Ordering::SeqCst) {
+                        let flag = lan_running_ipc.clone();
+                        let proxy_lan = proxy.clone();
+                        std::thread::spawn(move || {
+                            run_lan_ws_server(flag, proxy_lan);
+                        });
+                    }
+                }
+                Some("stop_lan_server") => {
+                    lan_running_ipc.store(false, Ordering::SeqCst);
+                    let _ = proxy.send_event(AppCommand::LanServerStatus(false, String::new(), 0));
+                }
                 Some("win_resize") => {
                     let dir = match json_get_str(body, "dir").as_deref() {
                         Some("n") => Some(ResizeDirection::North),
@@ -887,7 +929,334 @@ fn main() -> wry::Result<()> {
                     ));
                 }
             }
+            Event::UserEvent(AppCommand::LanServerStatus(running, ip, port)) => {
+                if let Some(wv) = webview.as_ref() {
+                    let safe_ip = ip.replace('"', "");
+                    let url = if running { format!("http://{safe_ip}:{port}") } else { String::new() };
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__onLanServerStatus)window.__onLanServerStatus({{running:{running},ip:\"{safe_ip}\",port:{port},url:\"{url}\"}});"
+                    ));
+                }
+            }
             _ => {}
         }
     });
+}
+
+// =========================================================================
+// Lightweight RFC 6455 LAN WebSocket + Embedded Asset HTTP Server (Zero External Crates)
+// =========================================================================
+fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for i in 0..80 {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (idx, word) in h.iter().enumerate() {
+        out[idx * 4..idx * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn ws_accept_key(client_key: &str) -> String {
+    let mut combined = String::with_capacity(client_key.len() + 36);
+    combined.push_str(client_key.trim());
+    combined.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    base64_encode(&sha1_digest(combined.as_bytes()))
+}
+
+fn ws_encode_text(payload: &str) -> Vec<u8> {
+    let bytes = payload.as_bytes();
+    let mut frame = Vec::with_capacity(bytes.len() + 10);
+    frame.push(0x81); // FIN + Text
+    if bytes.len() < 126 {
+        frame.push(bytes.len() as u8);
+    } else if bytes.len() <= 65535 {
+        frame.push(126);
+        frame.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(bytes);
+    frame
+}
+
+fn ws_read_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+    let mut hdr = [0u8; 2];
+    stream.read_exact(&mut hdr).ok()?;
+    let opcode = hdr[0] & 0x0F;
+    let masked = (hdr[1] & 0x80) != 0;
+    let mut len = (hdr[1] & 0x7F) as u64;
+    if len == 126 {
+        let mut b = [0u8; 2];
+        stream.read_exact(&mut b).ok()?;
+        len = u16::from_be_bytes(b) as u64;
+    } else if len == 127 {
+        let mut b = [0u8; 8];
+        stream.read_exact(&mut b).ok()?;
+        len = u64::from_be_bytes(b);
+    }
+    if len > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut mask = [0u8; 4];
+    if masked {
+        stream.read_exact(&mut mask).ok()?;
+    }
+    let mut data = vec![0u8; len as usize];
+    stream.read_exact(&mut data).ok()?;
+    if masked {
+        for (i, byte) in data.iter_mut().enumerate() {
+            *byte ^= mask[i % 4];
+        }
+    }
+    Some((opcode, data))
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+type LanRooms = Arc<Mutex<HashMap<String, Vec<(usize, TcpStream)>>>>;
+
+fn run_lan_ws_server(running: Arc<AtomicBool>, proxy: tao::event_loop::EventLoopProxy<AppCommand>) {
+    let listener = match TcpListener::bind("0.0.0.0:17890").or_else(|_| TcpListener::bind("0.0.0.0:0")) {
+        Ok(l) => l,
+        Err(_) => {
+            running.store(false, Ordering::SeqCst);
+            let _ = proxy.send_event(AppCommand::LanServerStatus(false, String::new(), 0));
+            return;
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(17890);
+    let ip = detect_lan_ip();
+    let _ = listener.set_nonblocking(true);
+    let _ = proxy.send_event(AppCommand::LanServerStatus(true, ip, port));
+
+    let rooms: LanRooms = Arc::new(Mutex::new(HashMap::new()));
+    let next_client_id = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+
+    while running.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let rooms_c = rooms.clone();
+                let cid = next_client_id.fetch_add(1, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    handle_lan_client(stream, cid, rooms_c);
+                });
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn handle_lan_client(mut stream: TcpStream, cid: usize, rooms: LanRooms) {
+    let _ = stream.set_nonblocking(false);
+    let mut req_buf = [0u8; 4096];
+    let n = match stream.read(&mut req_buf) {
+        Ok(n) if n > 0 => n,
+        _ => return,
+    };
+    let req_str = String::from_utf8_lossy(&req_buf[..n]);
+    let first_line = req_str.lines().next().unwrap_or("");
+    let raw_target = first_line.split_whitespace().nth(1).unwrap_or("/");
+    let (path_only, query_str) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+
+    // WebSocket Upgrade
+    let ws_key = req_str
+        .lines()
+        .find_map(|ln| {
+            let (k, v) = ln.split_once(':')?;
+            if k.trim().eq_ignore_ascii_case("sec-websocket-key") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        });
+
+    if path_only == "/ws" {
+        if let Some(key) = ws_key {
+            let accept = ws_accept_key(&key);
+            let resp = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            );
+            if stream.write_all(resp.as_bytes()).is_err() {
+                return;
+            }
+            let room = query_str
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("room="))
+                .unwrap_or("default")
+                .to_string();
+            let welcome = format!(
+                "{{\"t\":\"welcome\",\"id\":\"lan_{cid}\",\"role\":\"editor\",\"color\":\"#6366f1\",\"peers\":[]}}"
+            );
+            let _ = stream.write_all(&ws_encode_text(&welcome));
+
+            if let Ok(clone_stream) = stream.try_clone() {
+                if let Ok(mut map) = rooms.lock() {
+                    map.entry(room.clone()).or_default().push((cid, clone_stream));
+                }
+            }
+
+            while let Some((opcode, data)) = ws_read_frame(&mut stream) {
+                if opcode == 0x8 {
+                    break;
+                }
+                if opcode == 0x9 {
+                    let mut pong = vec![0x8A, data.len().min(125) as u8];
+                    pong.extend_from_slice(&data[..data.len().min(125)]);
+                    let _ = stream.write_all(&pong);
+                    continue;
+                }
+                if opcode == 0x1 {
+                    if let Ok(text) = String::from_utf8(data) {
+                        let frame = ws_encode_text(&text);
+                        if let Ok(mut map) = rooms.lock() {
+                            if let Some(clients) = map.get_mut(&room) {
+                                clients.retain_mut(|(other_id, peer_stream)| {
+                                    if *other_id == cid {
+                                        return true;
+                                    }
+                                    peer_stream.write_all(&frame).is_ok()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Ok(mut map) = rooms.lock() {
+                if let Some(clients) = map.get_mut(&room) {
+                    clients.retain(|(id, _)| *id != cid);
+                }
+            }
+            return;
+        }
+    }
+
+    // HTTP /api/health
+    if path_only == "/api/health" {
+        let body = b"{\"ok\":true,\"lan\":true}";
+        let hdr = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(hdr.as_bytes());
+        let _ = stream.write_all(body);
+        return;
+    }
+
+    // Serve embedded frontend assets over LAN HTTP so lab PCs/tablets can open FlowDraw directly in browser!
+    let asset = serve_embedded_asset(path_only);
+    let status = asset.status();
+    let mime = asset
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream");
+    let body = asset.body().as_ref();
+    let hdr = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK"),
+        body.len()
+    );
+    let _ = stream.write_all(hdr.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rfc6455_ws_accept_key() {
+        // Official RFC 6455 Section 1.3 test vector
+        assert_eq!(
+            ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[test]
+    fn test_ws_encode_text_small_and_medium() {
+        let f1 = ws_encode_text("hello");
+        assert_eq!(f1[0], 0x81);
+        assert_eq!(f1[1], 5);
+        assert_eq!(&f1[2..], b"hello");
+
+        let big = "a".repeat(300);
+        let f2 = ws_encode_text(&big);
+        assert_eq!(f2[0], 0x81);
+        assert_eq!(f2[1], 126);
+        assert_eq!(u16::from_be_bytes([f2[2], f2[3]]), 300);
+        assert_eq!(&f2[4..], big.as_bytes());
+    }
+
+    #[test]
+    fn test_json_get_str() {
+        assert_eq!(json_get_str(r#"{"cmd":"start_lan_server"}"#, "cmd").as_deref(), Some("start_lan_server"));
+    }
 }

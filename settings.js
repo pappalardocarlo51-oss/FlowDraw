@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.9.0';
+  const APP_VERSION = '2.0.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -34,9 +34,34 @@
     historyLimit: 60,          // 20..200
     autosaveEnabled: true,
     saveFormat: 'flowdraw',    // 'flowdraw' (compact) | 'json' (verbose)
+    firebaseApiKey: '',        // Optional Firebase Web API Key for Anonymous Auth + RTDB Rules
     updateRepo: 'pappalardocarlo51-oss/FlowDraw',
     defaultFolderLabel: '',
     decimalSeparator: '.',     // '.' | ','
+    uiLevel: 'student',        // 'beginner' | 'student' | 'advanced' | 'teacher'
+    visibleTools: {
+      functions: false,
+      extraShapes: false,
+      connectorAndNote: true,
+      advancedBlocks: true,
+      importCode: true,
+      codePane: true,
+      presentMode: false,
+      collab: true,
+      autoLayout: true,
+      advancedExport: false,
+      breakpoints: true,
+      traceTable: true,
+      stepBack: true,
+      inspectorAndPalette: true,
+    },
+    userRole: 'student_advanced', // 'student_basic' | 'student_advanced' | 'teacher'
+    showSubprogramTabs: true,
+    defaultCodeMode: 'ask',    // 'ask' | 'auto' | 'practice'
+    checkerShowStyleWarnings: true,
+    simBreakpointsEnabled: true,
+    simDefaultView: 'vars',    // 'vars' | 'trace'
+    simDefaultSpeed: 6,        // 1..10 (3=slow, 6=normal, 9=fast)
     disabledBlocks: [],
     quickMenuItems: [
       'rect', 'input', 'output', 'diamond', 'for', 'connector', 'end',
@@ -775,7 +800,10 @@
       cfg.name, cfg.allowedLangs, !!cfg.disableCodegen, !!cfg.disablePractice,
       !!cfg.disableImportCode, !!cfg.disableCollab, !!cfg.disableTemplates,
       !!cfg.disableAutoFix, !!cfg.disableSimulator, !!cfg.disableShare,
-      !!cfg.disablePresent, !!cfg.trackFocusLoss, cfg.pinHash || '', cfg.focusLosses || 0,
+      !!cfg.disablePresent, !!cfg.trackFocusLoss,
+      !!cfg.disableFunctions, !!cfg.disableExtraShapes, !!cfg.disableBreakpoints,
+      !!cfg.disableTraceTable, !!cfg.disablePracticeRun, !!cfg.disableAutoLayout,
+      cfg.pinHash || '', cfg.focusLosses || 0,
     ]);
     return 's' + crc16Ccitt(new TextEncoder().encode('FD_LOCK:' + raw)).toString(16).padStart(4, '0');
   }
@@ -819,6 +847,12 @@
       disableShare: !!raw.disableShare,
       disablePresent: !!raw.disablePresent,
       trackFocusLoss: !!raw.trackFocusLoss,
+      disableFunctions: !!raw.disableFunctions,
+      disableExtraShapes: !!raw.disableExtraShapes,
+      disableBreakpoints: !!raw.disableBreakpoints,
+      disableTraceTable: !!raw.disableTraceTable,
+      disablePracticeRun: !!raw.disablePracticeRun,
+      disableAutoLayout: !!raw.disableAutoLayout,
       focusLosses: Math.max(0, Number(raw.focusLosses) || 0),
       studentName: raw.studentName ? String(raw.studentName).trim().slice(0, 60) : '',
       studentId: raw.studentId ? String(raw.studentId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : '',
@@ -866,6 +900,7 @@
       }
     } catch (_) {}
     applySchoolPolicy();
+    applyVisualSettings();
   }
 
   function packSchoolFlags(cfg) {
@@ -902,27 +937,65 @@
     };
   }
 
+  function packSchoolExtraFlags(cfg) {
+    let ex = 0;
+    if (cfg.disableFunctions) ex |= (1 << 0);
+    if (cfg.disableExtraShapes) ex |= (1 << 1);
+    if (cfg.disableBreakpoints) ex |= (1 << 2);
+    if (cfg.disableTraceTable) ex |= (1 << 3);
+    if (cfg.disablePracticeRun) ex |= (1 << 4);
+    if (cfg.disableAutoLayout) ex |= (1 << 5);
+    return ex;
+  }
+
+  function unpackSchoolExtraFlags(ex) {
+    return {
+      disableFunctions: !!(ex & (1 << 0)),
+      disableExtraShapes: !!(ex & (1 << 1)),
+      disableBreakpoints: !!(ex & (1 << 2)),
+      disableTraceTable: !!(ex & (1 << 3)),
+      disablePracticeRun: !!(ex & (1 << 4)),
+      disableAutoLayout: !!(ex & (1 << 5)),
+    };
+  }
+
   function encodeSchoolCode(cfg) {
     const flags = packSchoolFlags(cfg);
+    const extraFlags = packSchoolExtraFlags(cfg);
     const cleanName = String(cfg.name || 'Classe').trim().replace(/\s+/g, ' ').slice(0, 24);
     const nameToken = cleanName.replace(/[^A-Za-z0-9À-ÿ ]/g, '').trim().replace(/\s+/g, '_') || 'Classe';
     const pinHex = cfg.pinHash && cfg.pinHash.startsWith('h') ? parseInt(cfg.pinHash.slice(1), 16) : 0;
     const crc16 = computeSchoolCrc16(flags, pinHex, nameToken);
+    let baseCode = '';
     if (!pinHex) {
       // 6 chars = 30 bits: 14-bit flags + 16-bit CRC-16/CCITT
       const packed = (BigInt(flags & 0x3FFF) << 16n) | BigInt(crc16);
       const raw = encodeBase32Fixed(packed, 6);
-      return `${nameToken}-${raw.slice(0, 3)}-${raw.slice(3)}`;
+      baseCode = `${nameToken}-${raw.slice(0, 3)}-${raw.slice(3)}`;
+    } else {
+      // 10 chars = 50 bits: 14-bit flags + 20-bit salted PIN + 16-bit CRC-16/CCITT
+      const packed = (BigInt(flags & 0x3FFF) << 36n) | (BigInt(pinHex & 0xFFFFF) << 16n) | BigInt(crc16);
+      const raw = encodeBase32Fixed(packed, 10);
+      baseCode = `${nameToken}-${raw.slice(0, 5)}-${raw.slice(5)}`;
     }
-    // 10 chars = 50 bits: 14-bit flags + 20-bit salted PIN + 16-bit CRC-16/CCITT
-    const packed = (BigInt(flags & 0x3FFF) << 36n) | (BigInt(pinHex & 0xFFFFF) << 16n) | BigInt(crc16);
-    const raw = encodeBase32Fixed(packed, 10);
-    return `${nameToken}-${raw.slice(0, 5)}-${raw.slice(5)}`;
+    if (!extraFlags) return baseCode;
+    // Append backward-compatible 2-char extension (-E<2 base32 chars>: 6-bit extraFlags + 4-bit checksum)
+    const chk = ((extraFlags ^ (flags & 0x3F) ^ 0xA) & 0xF);
+    const extPacked = BigInt(((extraFlags & 0x3F) << 4) | chk);
+    return `${baseCode}-E${encodeBase32Fixed(extPacked, 2)}`;
   }
 
   function decodeSchoolCode(code) {
-    const clean = String(code || '').trim();
+    let clean = String(code || '').trim();
     if (!clean) return null;
+
+    // Optional School Mode 2.1 extension suffix: -E<2 base32 chars>
+    let extRaw = null;
+    const extMatch = clean.match(/-E([2-9A-HJ-NP-Za-hj-np-z]{2})$/);
+    if (extMatch) {
+      extRaw = extMatch[1].toUpperCase();
+      clean = clean.slice(0, -extMatch[0].length);
+    }
 
     // 1. Custom-name CRC-16/CCITT short code: <Nome>-XXX-XXX (6) or <Nome>-XXXXX-XXXXX (10)
     const mNamed = clean.match(/^(.+?)-([2-9A-HJ-NP-Za-hj-np-z]{3}|[2-9A-HJ-NP-Za-hj-np-z]{5})-([2-9A-HJ-NP-Za-hj-np-z]{3}|[2-9A-HJ-NP-Za-hj-np-z]{5})$/);
@@ -943,10 +1016,21 @@
           crc = Number(packed & 0xFFFFn);
         }
         if (crc === computeSchoolCrc16(flags, pin20, nameToken)) {
+          let extraObj = {};
+          if (extRaw) {
+            const extVal = decodeBase32Fixed(extRaw);
+            if (extVal === null) return null;
+            const exFlags = Number((extVal >> 4n) & 0x3Fn);
+            const exChk = Number(extVal & 0xFn);
+            const expectedChk = ((exFlags ^ (flags & 0x3F) ^ 0xA) & 0xF);
+            if (exChk !== expectedChk) return null;
+            extraObj = unpackSchoolExtraFlags(exFlags);
+          }
           return normalizeSchoolConfig({
             active: true,
             name: nameToken.replace(/_/g, ' '),
             ...unpackSchoolFlags(flags),
+            ...extraObj,
             pinHash: pin20 ? ('h' + pin20.toString(16).padStart(5, '0')) : '',
           }, false);
         }
@@ -996,14 +1080,213 @@
     return id;
   }
 
-  async function publishCloudSchoolCode(offlineCode) {
+  // =========================================================================
+  // Cryptographic PIN Hashing (PBKDF2-SHA256) & Pure-JS ZIP Archive Builder
+  // =========================================================================
+  function bytesToHexStr(bytes) {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function hexToBytes(hex) {
+    const clean = String(hex || '').trim();
+    const out = new Uint8Array(Math.floor(clean.length / 2));
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+    return out;
+  }
+
+  async function hashPinPBKDF2(pin, saltHex = '') {
+    const cleanPin = String(pin || '').trim();
+    if (!cleanPin) return '';
+    const salt = saltHex
+      ? hexToBytes(saltHex)
+      : (() => {
+        const b = new Uint8Array(16);
+        if (window.crypto?.getRandomValues) window.crypto.getRandomValues(b);
+        else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+        return b;
+      })();
+    if (window.crypto?.subtle) {
+      const keyMat = await window.crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(cleanPin), 'PBKDF2', false, ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, 256
+      );
+      return `pbkdf2$100000$${bytesToHexStr(salt)}$${bytesToHexStr(new Uint8Array(bits))}`;
+    }
+    return hashPinSimple(cleanPin);
+  }
+
+  async function verifyPinPBKDF2(pin, storedHash) {
+    if (!storedHash) return true;
+    const cleanPin = String(pin || '').trim();
+    if (storedHash.startsWith('pbkdf2$')) {
+      const parts = storedHash.split('$');
+      if (parts.length !== 4) return false;
+      const iters = Math.max(1000, Number(parts[1]) || 100000);
+      const salt = hexToBytes(parts[2]);
+      const expectedHex = parts[3];
+      if (!window.crypto?.subtle) return false;
+      const keyMat = await window.crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(cleanPin), 'PBKDF2', false, ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: iters, hash: 'SHA-256' }, keyMat, 256
+      );
+      const actualHex = bytesToHexStr(new Uint8Array(bits));
+      if (actualHex.length !== expectedHex.length) return false;
+      let diff = 0;
+      for (let i = 0; i < actualHex.length; i++) diff |= actualHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+      return diff === 0;
+    }
+    // Backward compatibility with legacy 20-bit offline code PIN hashes (`h...`)
+    return hashPinSimple(cleanPin) === storedHash;
+  }
+
+  // Pure-JS PKZIP (Store-only, IEEE CRC-32) for exporting all exam submissions in 1 .zip
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32Bytes(data) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < data.length; i++) crc = CRC32_TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function buildZipArchive(files) {
+    const te = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const f of files || []) {
+      const nameBytes = te.encode(String(f.name || 'file.txt'));
+      const dataBytes = f.data instanceof Uint8Array ? f.data : te.encode(String(f.content ?? ''));
+      const crc = crc32Bytes(dataBytes);
+
+      const lfh = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(lfh.buffer);
+      lv.setUint32(0, 0x04034B50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+      lv.setUint16(8, 0, true);      // Store (no compression)
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, dataBytes.length, true);
+      lv.setUint32(22, dataBytes.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lfh.set(nameBytes, 30);
+      localParts.push(lfh, dataBytes);
+
+      const cdh = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(cdh.buffer);
+      cv.setUint32(0, 0x02014B50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, dataBytes.length, true);
+      cv.setUint32(24, dataBytes.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      cdh.set(nameBytes, 46);
+      centralParts.push(cdh);
+
+      offset += lfh.length + dataBytes.length;
+    }
+
+    const cdSize = centralParts.reduce((a, b) => a + b.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054B50, true);
+    ev.setUint16(8, (files || []).length, true);
+    ev.setUint16(10, (files || []).length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+
+    const totalLen = offset + cdSize + eocd.length;
+    const zip = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const p of localParts) { zip.set(p, pos); pos += p.length; }
+    for (const p of centralParts) { zip.set(p, pos); pos += p.length; }
+    zip.set(eocd, pos);
+    return zip;
+  }
+
+  // =========================================================================
+  // Firebase Anonymous Auth (aligns 100% with firebase.rules.json)
+  // =========================================================================
+  let fbAuthCache = null; // { idToken, uid, expiresAt }
+
+  async function ensureFirebaseAuth() {
+    const apiKey = String(settings.firebaseApiKey || '').trim();
+    if (!apiKey) return null;
+    const now = Date.now();
+    if (fbAuthCache && fbAuthCache.idToken && fbAuthCache.expiresAt > now + 60000) {
+      return fbAuthCache;
+    }
+    try {
+      const saved = sessionStorage.getItem('flowdraw_fb_auth_v1');
+      if (saved) {
+        const p = JSON.parse(saved);
+        if (p && p.apiKey === apiKey && p.idToken && p.expiresAt > now + 60000) {
+          fbAuthCache = p;
+          return fbAuthCache;
+        }
+      }
+    } catch (_) {}
+    try {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnSecureToken: true }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !data.idToken || !data.localId) return null;
+      fbAuthCache = {
+        apiKey,
+        idToken: data.idToken,
+        uid: data.localId,
+        expiresAt: now + Math.max(300, Number(data.expiresIn) || 3600) * 1000,
+      };
+      try { sessionStorage.setItem('flowdraw_fb_auth_v1', JSON.stringify(fbAuthCache)); } catch (_) {}
+      return fbAuthCache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function fbUrl(relPath, auth) {
+    const base = `${FIREBASE_RTDB_URL}${relPath}`;
+    return (auth && auth.idToken) ? `${base}?auth=${encodeURIComponent(auth.idToken)}` : base;
+  }
+
+  async function publishCloudSchoolCode(offlineCode, extras = {}) {
+    const auth = await ensureFirebaseAuth();
     for (let attempt = 0; attempt < 3; attempt++) {
       const id = randomShortCloudId();
       try {
-        const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${id}.json`, {
+        const body = {
+          code: offlineCode,
+          ts: Date.now(),
+          ...(auth?.uid ? { teacherUid: auth.uid } : {}),
+          ...(extras.pinHash ? { pinHash: extras.pinHash } : {}),
+          ...(extras.examPrompt ? { examPrompt: extras.examPrompt } : {}),
+          ...(extras.skeletonDoc ? { skeletonDoc: extras.skeletonDoc } : {}),
+          ...(Array.isArray(extras.testCases) && extras.testCases.length ? { testCases: extras.testCases } : {}),
+        };
+        const res = await fetch(fbUrl(`/flowdraw_classes/${id}.json`, auth), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: offlineCode, ts: Date.now() }),
+          body: JSON.stringify(body),
         });
         if (res.ok) return id;
       } catch (_) {
@@ -1013,18 +1296,97 @@
     return null;
   }
 
-  async function fetchCloudSchoolCode(shortId) {
+  async function fetchCloudSchoolRecord(shortId) {
     const id = String(shortId || '').trim().toUpperCase().replace(/[\s-]+/g, '');
     if (!/^[2-9A-HJ-NP-Z]{5}$/.test(id)) return null;
     try {
-      const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${id}.json`, { cache: 'no-store' });
+      const auth = await ensureFirebaseAuth();
+      const res = await fetch(fbUrl(`/flowdraw_classes/${id}.json`, auth), { cache: 'no-store' });
       if (!res.ok) return null;
-      const data = await res.json();
-      const codeStr = data && typeof data.code === 'string' ? data.code : null;
-      return codeStr ? decodeSchoolCode(codeStr) : null;
+      return await res.json();
     } catch (_) {
       return null;
     }
+  }
+
+  async function fetchCloudSchoolCode(shortId) {
+    const data = await fetchCloudSchoolRecord(shortId);
+    const codeStr = data && typeof data.code === 'string' ? data.code : null;
+    if (!codeStr) return null;
+    const cfg = decodeSchoolCode(codeStr);
+    if (!cfg) return null;
+    if (data.pinHash) cfg.pinHash = data.pinHash;
+    if (data.examPrompt) cfg.examPrompt = data.examPrompt;
+    if (data.skeletonDoc) cfg.skeletonDoc = data.skeletonDoc;
+    if (Array.isArray(data.testCases)) cfg.testCases = data.testCases;
+    return cfg;
+  }
+
+  async function submitExamToCloud(overridePayload = null) {
+    if (!schoolConfig || !schoolConfig.active) return { ok: false, error: 'Modalità Classe non attiva' };
+    const doc = overridePayload?.doc || (hooks.getDoc ? hooks.getDoc() : null);
+    if (!doc) return { ok: false, error: 'Nessun documento aperto' };
+    let testSummary = { passed: 0, total: 0 };
+    if (window.FlowChecker && doc.codeDrafts) {
+      const lang = doc.codeDrafts.c ? 'c' : (doc.codeDrafts.python ? 'python' : null);
+      if (lang) {
+        const chk = window.FlowChecker.check(doc.codeDrafts[lang], lang, doc, { testCases: schoolConfig.testCases || doc.testCases });
+        testSummary = { passed: chk.testsPassed || 0, total: chk.testsTotal || 0, ok: !!chk.ok };
+      }
+    }
+    const submission = {
+      studentId: schoolConfig.studentId || 'local',
+      studentName: schoolConfig.studentName || 'Studente',
+      classCode: schoolConfig.classCode || '',
+      submittedAt: new Date().toISOString(),
+      focusLosses: schoolConfig.focusLosses || 0,
+      doc,
+      codeDrafts: doc.codeDrafts || {},
+      testSummary,
+    };
+    if (!schoolConfig.classCode) return { ok: true, localOnly: true, submission };
+    try {
+      const auth = await ensureFirebaseAuth();
+      if (auth?.uid) submission.uid = auth.uid;
+      const res = await fetch(fbUrl(`/flowdraw_classes/${schoolConfig.classCode}/submissions/${submission.studentId}.json`, auth), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(submission),
+      });
+      return { ok: res.ok, submission };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Errore di rete', submission };
+    }
+  }
+
+  async function fetchClassSubmissions(classCode) {
+    const id = String(classCode || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+    if (!id) return [];
+    try {
+      const auth = await ensureFirebaseAuth();
+      const res = await fetch(fbUrl(`/flowdraw_classes/${id}/submissions.json`, auth), { cache: 'no-store' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!data || typeof data !== 'object') return [];
+      return Object.values(data).filter(Boolean);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function restoreTeacherSession(classCode, pin) {
+    const id = String(classCode || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+    const rec = await fetchCloudSchoolRecord(id);
+    if (!rec || !rec.code) return { ok: false, error: 'Classe non trovata' };
+    const decoded = decodeSchoolCode(rec.code);
+    const storedHash = rec.pinHash || decoded?.pinHash || '';
+    if (storedHash) {
+      const valid = await verifyPinPBKDF2(pin, storedHash);
+      if (!valid) return { ok: false, error: 'PIN errato' };
+    }
+    const restored = { code: id, name: decoded?.name || 'Classe', offlineCode: rec.code, createdAt: rec.ts || Date.now() };
+    saveTeacherClass(restored);
+    return { ok: true, teacherClass: restored };
   }
 
   function isSchoolBlocked(feature) {
@@ -1039,7 +1401,37 @@
     if (feature === 'simulator') return !!schoolConfig.disableSimulator;
     if (feature === 'share') return !!schoolConfig.disableShare;
     if (feature === 'present') return !!schoolConfig.disablePresent;
+    if (feature === 'functions') return !!schoolConfig.disableFunctions;
+    if (feature === 'extraShapes') return !!schoolConfig.disableExtraShapes;
+    if (feature === 'breakpoints') return !!schoolConfig.disableBreakpoints;
+    if (feature === 'traceTable') return !!schoolConfig.disableTraceTable;
+    if (feature === 'practiceRun') return !!schoolConfig.disablePracticeRun;
+    if (feature === 'autoLayout') return !!schoolConfig.disableAutoLayout;
     return false;
+  }
+
+  function isToolBlockedBySchool(toolKey) {
+    if (!schoolConfig || !schoolConfig.active) return false;
+    switch (toolKey) {
+      case 'functions': return !!schoolConfig.disableFunctions;
+      case 'extraShapes': return !!schoolConfig.disableExtraShapes;
+      case 'importCode': return !!schoolConfig.disableImportCode;
+      case 'codePane': return !!(schoolConfig.disableCodegen && schoolConfig.disablePractice);
+      case 'presentMode': return !!schoolConfig.disablePresent;
+      case 'collab': return !!schoolConfig.disableCollab;
+      case 'autoLayout': return !!schoolConfig.disableAutoLayout;
+      case 'breakpoints': return !!schoolConfig.disableBreakpoints;
+      case 'traceTable': return !!schoolConfig.disableTraceTable;
+      case 'practiceRun': return !!schoolConfig.disablePracticeRun;
+      default: return false;
+    }
+  }
+
+  function isToolEnabled(toolKey) {
+    if (isToolBlockedBySchool(toolKey)) return false;
+    if (toolKey === 'practiceRun') return true;
+    const vt = settings.visibleTools || DEFAULT_SETTINGS.visibleTools;
+    return vt[toolKey] !== false;
   }
 
   function applySchoolPolicy() {
@@ -1055,6 +1447,12 @@
     document.body.classList.toggle('school-no-simulator', active && !!schoolConfig.disableSimulator);
     document.body.classList.toggle('school-no-share', active && !!schoolConfig.disableShare);
     document.body.classList.toggle('school-no-present', active && !!schoolConfig.disablePresent);
+    document.body.classList.toggle('school-no-functions', active && !!schoolConfig.disableFunctions);
+    document.body.classList.toggle('school-no-extra-shapes', active && !!schoolConfig.disableExtraShapes);
+    document.body.classList.toggle('school-no-breakpoints', active && !!schoolConfig.disableBreakpoints);
+    document.body.classList.toggle('school-no-trace-table', active && !!schoolConfig.disableTraceTable);
+    document.body.classList.toggle('school-no-practice-run', active && !!schoolConfig.disablePracticeRun);
+    document.body.classList.toggle('school-no-auto-layout', active && !!schoolConfig.disableAutoLayout);
 
     if (bothCodeBlocked) {
       document.getElementById('code-pane')?.classList.add('hidden');
@@ -1107,7 +1505,7 @@
         if (opt.value === 'auto') { opt.hidden = false; return; }
         opt.hidden = active && !allowed.includes(opt.value);
       });
-      if (impSel.selectedOptions[0]?.hidden) impSel.value = 'auto';
+      if (impSel.selectedOptions?.[0]?.hidden) impSel.value = 'auto';
     }
 
     if (active && !allowed.includes(settings.defaultCodeLang)) {
@@ -1144,13 +1542,15 @@
   async function registerStudentInCloud(classCode, studentId, studentName, focusLosses = 0, exitReq = '') {
     if (!classCode || !/^[2-9A-HJ-NP-Z]{5}$/.test(classCode) || !studentId || !studentName) return false;
     try {
+      const auth = await ensureFirebaseAuth();
       const payload = {
         name: studentName.slice(0, 60),
         joinedAt: Date.now(),
         focusLosses: Math.max(0, Number(focusLosses) || 0),
+        exitReq: exitReq || 'none',
+        ...(auth?.uid ? { uid: auth.uid } : {}),
       };
-      if (exitReq) payload.exitReq = exitReq;
-      const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${classCode}/students/${studentId}.json`, {
+      const res = await fetch(fbUrl(`/flowdraw_classes/${classCode}/students/${studentId}.json`, auth), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1164,7 +1564,8 @@
   async function setStudentExitStatus(classCode, studentId, status) {
     if (!classCode || !studentId) return false;
     try {
-      const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${classCode}/students/${studentId}.json`, {
+      const auth = await ensureFirebaseAuth();
+      const res = await fetch(fbUrl(`/flowdraw_classes/${classCode}/students/${studentId}.json`, auth), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ exitReq: status }),
@@ -1178,7 +1579,8 @@
   async function fetchStudentExitStatus(classCode, studentId) {
     if (!classCode || !studentId) return '';
     try {
-      const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${classCode}/students/${studentId}/exitReq.json`, { cache: 'no-store' });
+      const auth = await ensureFirebaseAuth();
+      const res = await fetch(fbUrl(`/flowdraw_classes/${classCode}/students/${studentId}/exitReq.json`, auth), { cache: 'no-store' });
       if (!res.ok) return '';
       const val = await res.json();
       return typeof val === 'string' ? val : '';
@@ -1190,7 +1592,8 @@
   async function fetchClassStudents(classCode) {
     if (!classCode || !/^[2-9A-HJ-NP-Z]{5}$/.test(classCode)) return [];
     try {
-      const res = await fetch(`${FIREBASE_RTDB_URL}/flowdraw_classes/${classCode}/students.json`, { cache: 'no-store' });
+      const auth = await ensureFirebaseAuth();
+      const res = await fetch(fbUrl(`/flowdraw_classes/${classCode}/students.json`, auth), { cache: 'no-store' });
       if (!res.ok) return [];
       const data = await res.json();
       if (!data || typeof data !== 'object') return [];
@@ -1259,6 +1662,12 @@
       if (schoolConfig.disableTemplates) restrictions.push(isIt ? 'No Modelli' : 'No Templates');
       if (schoolConfig.disableShare) restrictions.push(isIt ? 'No Condivisione' : 'No Sharing');
       if (schoolConfig.disablePresent) restrictions.push(isIt ? 'No Presentazione' : 'No Present');
+      if (schoolConfig.disableFunctions) restrictions.push(isIt ? 'No Funzioni' : 'No Functions');
+      if (schoolConfig.disableExtraShapes) restrictions.push(isIt ? 'No Altre figure' : 'No Extra shapes');
+      if (schoolConfig.disableBreakpoints) restrictions.push(isIt ? 'No Breakpoint' : 'No Breakpoints');
+      if (schoolConfig.disableTraceTable) restrictions.push(isIt ? 'No Tabella Traccia' : 'No Trace Table');
+      if (schoolConfig.disablePracticeRun) restrictions.push(isIt ? 'No Esegui in Scrivi tu' : 'No Practice Run');
+      if (schoolConfig.disableAutoLayout) restrictions.push(isIt ? 'No Riordina' : 'No Auto-Layout');
       const lossLine = schoolConfig.trackFocusLoss
         ? `<div class="school-status-sub">${isIt ? 'Cambi finestra registrati:' : 'Window switches:'} <strong>${schoolConfig.focusLosses || 0}</strong></div>`
         : '';
@@ -1277,6 +1686,20 @@
 
       const exitActions = document.createElement('div');
       exitActions.className = 'school-actions-row';
+
+      // Student "Consegna verifica" button
+      const submitExamBtn = makeButton(isIt ? '📤 Consegna verifica' : '📤 Submit exam', async () => {
+        submitExamBtn.disabled = true;
+        const res = await submitExamToCloud();
+        submitExamBtn.disabled = false;
+        if (res.ok) {
+          feedback('save');
+          if (hooks.showToast) hooks.showToast(isIt ? 'Verifica consegnata al docente!' : 'Exam submitted to teacher!');
+        } else {
+          if (hooks.showToast) hooks.showToast(res.error || 'Errore consegna');
+        }
+      }, true);
+      exitActions.appendChild(submitExamBtn);
 
       if (schoolConfig.classCode && schoolConfig.studentId) {
         const reqBtn = makeButton(
@@ -1359,8 +1782,8 @@
               confirmText: isIt ? 'Sblocca' : 'Unlock',
             });
             if (entered === null) return;
-            const h = hashPinSimple(entered);
-            if (h !== schoolConfig.pinHash) {
+            const validPin = await verifyPinPBKDF2(entered, schoolConfig.pinHash);
+            if (!validPin) {
               pinFailCount++;
               if (pinFailCount >= 5) {
                 pinLockUntil = Date.now() + 15000;
@@ -1372,7 +1795,7 @@
               return;
             }
             pinFailCount = 0;
-            verifiedPinHash = h;
+            verifiedPinHash = schoolConfig.pinHash;
           }
           clearInterval(studentExitPollTimer);
           window.__schoolConfigFile = null;
@@ -1499,6 +1922,36 @@
 
       const closeRow = document.createElement('div');
       closeRow.className = 'school-actions-row';
+      const exportZipBtn = makeButton(isIt ? '📦 Scarica consegne (.zip)' : '📦 Export submissions (.zip)', async () => {
+        const subs = await fetchClassSubmissions(teacherClass.code);
+        if (!subs.length) {
+          if (hooks.showToast) hooks.showToast(isIt ? 'Nessuna consegna ancora ricevuta' : 'No submissions yet');
+          return;
+        }
+        const zipFiles = [];
+        for (const sub of subs) {
+          const safe = String(sub.studentName || sub.studentId || 'studente').replace(/[^a-zA-Z0-9_-]+/g, '_');
+          zipFiles.push({ name: `${safe}/diagramma.flowdraw`, content: JSON.stringify(sub.doc || {}, null, 2) });
+          if (sub.codeDrafts?.c) zipFiles.push({ name: `${safe}/codice.c`, content: sub.codeDrafts.c });
+          if (sub.codeDrafts?.python) zipFiles.push({ name: `${safe}/codice.py`, content: sub.codeDrafts.python });
+          zipFiles.push({
+            name: `${safe}/report.json`,
+            content: JSON.stringify({ student: sub.studentName, submittedAt: sub.submittedAt, focusLosses: sub.focusLosses, testSummary: sub.testSummary }, null, 2),
+          });
+        }
+        const zipBytes = buildZipArchive(zipFiles);
+        const url = URL.createObjectURL(new Blob([zipBytes], { type: 'application/zip' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `consegne_${teacherClass.code}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        if (hooks.showToast) hooks.showToast(isIt ? `Esportate ${subs.length} consegne in ZIP` : `Exported ${subs.length} submissions`);
+      }, true);
+      closeRow.appendChild(exportZipBtn);
+
       const closeBtn = makeButton(isIt ? 'Chiudi classe' : 'Close class', async () => {
         const choice = await window.FlowDialog.choose({
           title: isIt ? 'Chiudere la classe?' : 'Close class?',
@@ -1596,6 +2049,12 @@
         if (cloudCode) {
           registerStudentInCloud(cloudCode, studentId, studentName, 0);
         }
+        if (parsed.skeletonDoc && hooks.loadDoc) {
+          const skel = { ...parsed.skeletonDoc };
+          if (parsed.examPrompt) skel.problemText = parsed.examPrompt;
+          if (Array.isArray(parsed.testCases)) skel.testCases = parsed.testCases;
+          try { hooks.loadDoc(skel); } catch (_) {}
+        }
         saveSchoolConfig(parsed);
         renderSettingsModal(false);
         if (hooks.showToast) hooks.showToast(isIt ? `Benvenuto in "${parsed.name}", ${studentName}!` : `Welcome to "${parsed.name}", ${studentName}!`);
@@ -1626,17 +2085,33 @@
       disableShare: false,
       disablePresent: false,
       trackFocusLoss: false,
+      disableFunctions: false,
+      disableExtraShapes: false,
+      disableBreakpoints: false,
+      disableTraceTable: false,
+      disablePracticeRun: false,
+      disableAutoLayout: false,
       pin: '',
     };
 
     const presetRow = document.createElement('div');
     presetRow.className = 'school-presets';
+    const resetDraftFlags = () => {
+      Object.assign(draft, {
+        disableCodegen: false, disablePractice: false, disableImportCode: false,
+        disableCollab: false, disableTemplates: false, disableAutoFix: false,
+        disableSimulator: false, disableShare: false, disablePresent: false,
+        trackFocusLoss: false, disableFunctions: false, disableExtraShapes: false,
+        disableBreakpoints: false, disableTraceTable: false, disablePracticeRun: false,
+        disableAutoLayout: false,
+      });
+    };
     const presets = [
-      { label: isIt ? 'Solo Flowchart' : 'Flowchart only', apply: () => { draft.allowedLangs = ['pseudocode']; draft.disableCodegen = true; draft.disablePractice = true; draft.disableImportCode = true; draft.disableCollab = false; draft.disableTemplates = false; draft.disableAutoFix = false; draft.disableSimulator = false; draft.disableShare = false; draft.disablePresent = false; draft.trackFocusLoss = false; } },
-      { label: isIt ? 'Verifica Blindata' : 'Locked Exam', apply: () => { draft.allowedLangs = ['c']; draft.disableCodegen = true; draft.disablePractice = true; draft.disableImportCode = true; draft.disableCollab = true; draft.disableTemplates = true; draft.disableAutoFix = true; draft.disableSimulator = false; draft.disableShare = true; draft.disablePresent = true; draft.trackFocusLoss = true; } },
-      { label: isIt ? 'Scrivi Codice Tu' : 'Write Code Only', apply: () => { draft.allowedLangs = ['c', 'python']; draft.disableCodegen = true; draft.disablePractice = false; draft.disableImportCode = true; draft.disableCollab = true; draft.disableTemplates = true; draft.disableAutoFix = true; draft.disableSimulator = false; draft.disableShare = true; draft.disablePresent = false; draft.trackFocusLoss = false; } },
-      { label: isIt ? 'Solo C' : 'C Only', apply: () => { draft.allowedLangs = ['c']; draft.disableCodegen = false; draft.disablePractice = false; draft.disableImportCode = false; draft.disableCollab = false; draft.disableTemplates = false; draft.disableAutoFix = false; draft.disableSimulator = false; draft.disableShare = false; draft.disablePresent = false; draft.trackFocusLoss = false; } },
-      { label: isIt ? 'Solo Python' : 'Python Only', apply: () => { draft.allowedLangs = ['python']; draft.disableCodegen = false; draft.disablePractice = false; draft.disableImportCode = false; draft.disableCollab = false; draft.disableTemplates = false; draft.disableAutoFix = false; draft.disableSimulator = false; draft.disableShare = false; draft.disablePresent = false; draft.trackFocusLoss = false; } },
+      { label: isIt ? 'Primi Passi (Medie / Base)' : 'Beginner (Basics)', apply: () => { resetDraftFlags(); draft.allowedLangs = ['pseudocode']; draft.disableCodegen = true; draft.disableImportCode = true; draft.disableFunctions = true; draft.disableExtraShapes = true; draft.disableBreakpoints = true; draft.disableTraceTable = true; } },
+      { label: isIt ? 'Solo Flowchart' : 'Flowchart only', apply: () => { resetDraftFlags(); draft.allowedLangs = ['pseudocode']; draft.disableCodegen = true; draft.disablePractice = true; draft.disableImportCode = true; } },
+      { label: isIt ? 'Scrivi Codice Tu' : 'Write Code Only', apply: () => { resetDraftFlags(); draft.allowedLangs = ['c', 'python']; draft.disableCodegen = true; draft.disableImportCode = true; draft.disableCollab = true; draft.disableTemplates = true; draft.disableAutoFix = true; draft.disableShare = true; } },
+      { label: isIt ? 'Verifica Blindata' : 'Locked Exam', apply: () => { resetDraftFlags(); draft.allowedLangs = ['c']; draft.disableCodegen = true; draft.disablePractice = true; draft.disableImportCode = true; draft.disableCollab = true; draft.disableTemplates = true; draft.disableAutoFix = true; draft.disableShare = true; draft.disablePresent = true; draft.trackFocusLoss = true; } },
+      { label: isIt ? 'Classe Completa (4ª–5ª / Lab)' : 'Full Class (Lab)', apply: () => { resetDraftFlags(); draft.allowedLangs = ['c', 'python', 'pseudocode', 'javascript']; } },
     ];
 
     const nameInp = document.createElement('input');
@@ -1707,6 +2182,17 @@
           ['trackFocusLoss', isIt ? 'Segnala se esce dall\'app' : 'Track window switches', isIt ? 'Conta quante volte lo studente cambia finestra' : 'Counts how many times student leaves the window'],
         ],
       },
+      {
+        title: isIt ? 'Livello didattico interfaccia' : 'Interface teaching level',
+        items: [
+          ['disableFunctions', isIt ? 'Nascondi Funzioni (+ Funzione)' : 'Hide Functions (+ Function)', isIt ? 'Nasconde barra sottoprogrammi e blocco Funzione' : 'Hides subprogram tabs and Function block'],
+          ['disableExtraShapes', isIt ? 'Nascondi Altre figure' : 'Hide Extra shapes', isIt ? 'Nasconde figure decorative non eseguibili' : 'Hides non-executable decorative shapes'],
+          ['disableBreakpoints', isIt ? 'Nascondi Breakpoint' : 'Hide Breakpoints', isIt ? 'Nasconde i pallini breakpoint e il tasto Breakpoint' : 'Hides breakpoint dots and Breakpoint button'],
+          ['disableTraceTable', isIt ? 'Nascondi Tabella di Traccia' : 'Hide Trace Table', isIt ? 'Nasconde la Tabella di Traccia automatica nel simulatore' : 'Hides automatic Trace Table in simulator'],
+          ['disablePracticeRun', isIt ? 'Blocca ▶ Esegui in "Scrivi tu"' : 'Block ▶ Run in "Write code"', isIt ? 'Lascia attivo solo il pulsante Controlla' : 'Keeps only the Check button enabled'],
+          ['disableAutoLayout', isIt ? 'Nascondi Riordina' : 'Hide Auto-Layout', isIt ? 'Nasconde il pulsante di riordino automatico' : 'Hides automatic layout button'],
+        ],
+      },
     ];
     lockGroups.forEach((grp) => {
       const sec = document.createElement('div');
@@ -1769,18 +2255,68 @@
       disableShare: draft.disableShare,
       disablePresent: draft.disablePresent,
       trackFocusLoss: draft.trackFocusLoss,
+      disableFunctions: draft.disableFunctions,
+      disableExtraShapes: draft.disableExtraShapes,
+      disableBreakpoints: draft.disableBreakpoints,
+      disableTraceTable: draft.disableTraceTable,
+      disablePracticeRun: draft.disablePracticeRun,
+      disableAutoLayout: draft.disableAutoLayout,
       pinHash: draft.pin ? hashPinSimple(draft.pin) : '',
     }, false);
 
+    const examExtraWrap = document.createElement('div');
+    examExtraWrap.className = 'school-group-sec';
+    const examPromptInp = document.createElement('textarea');
+    examPromptInp.className = 'school-input';
+    examPromptInp.rows = 2;
+    examPromptInp.placeholder = isIt ? 'Traccia verifica (opzionale)...' : 'Exam prompt (optional)...';
+    const examTestsInp = document.createElement('textarea');
+    examTestsInp.className = 'school-input';
+    examTestsInp.rows = 2;
+    examTestsInp.placeholder = isIt ? 'Test automatici (1 per riga, es: 5 -> 120)' : 'Auto tests (1 per line, e.g. 5 -> 120)';
+    const attachSkelLbl = document.createElement('label');
+    attachSkelLbl.className = 'school-check';
+    const attachSkelCb = document.createElement('input');
+    attachSkelCb.type = 'checkbox';
+    attachSkelLbl.appendChild(attachSkelCb);
+    attachSkelLbl.appendChild(document.createTextNode(isIt ? 'Allega diagramma corrente come scheletro' : 'Attach current diagram as skeleton'));
+    examExtraWrap.appendChild(examPromptInp);
+    examExtraWrap.appendChild(examTestsInp);
+    examExtraWrap.appendChild(attachSkelLbl);
+
+    const restoreBtn = makeButton(isIt ? 'Ripristina sessione docente' : 'Restore teacher session', async () => {
+      const c = await window.FlowDialog.prompt({ title: isIt ? 'Codice Classe' : 'Class Code', placeholder: 'XXXXX', confirmText: isIt ? 'Avanti' : 'Next' });
+      if (!c) return;
+      const p = await window.FlowDialog.prompt({ title: isIt ? 'PIN Docente' : 'Teacher PIN', inputType: 'password', placeholder: '••••', confirmText: isIt ? 'Ripristina' : 'Restore' });
+      if (p === null) return;
+      const r = await restoreTeacherSession(c, p);
+      if (!r.ok) { hooks.showToast?.(r.error || 'Errore ripristino'); return; }
+      renderSettingsModal(false);
+      hooks.showToast?.(isIt ? `Sessione "${r.teacherClass.name}" ripristinata!` : 'Session restored!');
+    });
+
     const actionsRow = document.createElement('div');
     actionsRow.className = 'school-actions-row';
+    actionsRow.appendChild(restoreBtn);
 
     const createClassBtn = makeButton(isIt ? 'Crea classe' : 'Create class', async () => {
       const cfg = buildFinalCfg();
       const offlineCode = encodeSchoolCode(cfg);
+      const pbkdf2PinHash = draft.pin ? await hashPinPBKDF2(draft.pin) : '';
+      const attachSkeleton = !!attachSkelCb?.checked;
+      const curDoc = attachSkeleton && hooks.getDoc ? hooks.getDoc() : null;
+      const parsedCases = (examTestsInp?.value || '').split('\n').map((ln) => ln.trim()).filter(Boolean).map((ln) => {
+        const [inpPart, expPart] = ln.split('->').map((s) => s.trim());
+        return { inputs: (inpPart || '').split(/\s+/).filter(Boolean), expected: expPart ? [expPart] : null };
+      });
       createClassBtn.disabled = true;
       createClassBtn.textContent = isIt ? 'Creazione classe…' : 'Creating class…';
-      const cloudId = await publishCloudSchoolCode(offlineCode);
+      const cloudId = await publishCloudSchoolCode(offlineCode, {
+        pinHash: pbkdf2PinHash,
+        examPrompt: examPromptInp?.value.trim() || '',
+        skeletonDoc: curDoc,
+        testCases: parsedCases,
+      });
       createClassBtn.disabled = false;
       createClassBtn.textContent = isIt ? 'Crea classe' : 'Create class';
       const finalCode = cloudId || offlineCode;
@@ -1810,10 +2346,87 @@
     teacherCard.appendChild(langsBox);
     teacherCard.appendChild(lblLocks);
     teacherCard.appendChild(locksBox);
+    teacherCard.appendChild(examExtraWrap);
     teacherCard.appendChild(actionsRow);
     wrap.appendChild(teacherCard);
 
     return wrap;
+  }
+
+  const UI_LEVEL_PRESETS = {
+    beginner: {
+      visibleTools: {
+        functions: false, extraShapes: false, connectorAndNote: false, advancedBlocks: true,
+        importCode: false, codePane: false, presentMode: false, collab: false,
+        autoLayout: true, advancedExport: false, breakpoints: false, traceTable: false,
+        stepBack: true, inspectorAndPalette: false,
+      },
+      showMinimap: false,
+      simDefaultSpeed: 3,
+      simDefaultView: 'vars',
+      defaultCodeLang: 'pseudocode',
+      defaultCodeMode: 'ask',
+    },
+    student: {
+      visibleTools: {
+        functions: false, extraShapes: false, connectorAndNote: true, advancedBlocks: true,
+        importCode: true, codePane: true, presentMode: false, collab: true,
+        autoLayout: true, advancedExport: false, breakpoints: true, traceTable: true,
+        stepBack: true, inspectorAndPalette: true,
+      },
+      showMinimap: true,
+      simDefaultSpeed: 6,
+      simDefaultView: 'vars',
+    },
+    advanced: {
+      visibleTools: {
+        functions: true, extraShapes: true, connectorAndNote: true, advancedBlocks: true,
+        importCode: true, codePane: true, presentMode: true, collab: true,
+        autoLayout: true, advancedExport: true, breakpoints: true, traceTable: true,
+        stepBack: true, inspectorAndPalette: true,
+      },
+      showMinimap: true,
+      simDefaultSpeed: 8,
+      simDefaultView: 'trace',
+    },
+    teacher: {
+      visibleTools: {
+        functions: true, extraShapes: true, connectorAndNote: true, advancedBlocks: true,
+        importCode: true, codePane: true, presentMode: true, collab: true,
+        autoLayout: true, advancedExport: true, breakpoints: true, traceTable: true,
+        stepBack: true, inspectorAndPalette: true,
+      },
+      showMinimap: true,
+      simDefaultSpeed: 6,
+    },
+  };
+
+  function applyUiLevelPreset(level) {
+    const valid = UI_LEVEL_PRESETS[level] ? level : 'student';
+    const preset = UI_LEVEL_PRESETS[valid];
+    settings.uiLevel = valid;
+    settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools, ...preset.visibleTools };
+    settings.showMinimap = preset.showMinimap;
+    settings.simDefaultSpeed = preset.simDefaultSpeed;
+    if (preset.simDefaultView) settings.simDefaultView = preset.simDefaultView;
+    if (preset.defaultCodeLang) settings.defaultCodeLang = preset.defaultCodeLang;
+    if (preset.defaultCodeMode) settings.defaultCodeMode = preset.defaultCodeMode;
+    // Sync legacy aliases
+    settings.userRole = valid === 'beginner' ? 'student_basic' : (valid === 'teacher' ? 'teacher' : 'student_advanced');
+    settings.showSubprogramTabs = settings.visibleTools.functions;
+    settings.simBreakpointsEnabled = settings.visibleTools.breakpoints;
+    const disabled = new Set(Array.isArray(settings.disabledBlocks) ? settings.disabledBlocks : []);
+    if (settings.visibleTools.functions) disabled.delete('call');
+    else disabled.add('call');
+    settings.disabledBlocks = Array.from(disabled);
+    saveSettings();
+    applyVisualSettings();
+  }
+
+  function applyRolePreset(role) {
+    if (role === 'student_basic') return applyUiLevelPreset('beginner');
+    if (role === 'teacher') return applyUiLevelPreset('teacher');
+    return applyUiLevelPreset('advanced');
   }
 
   function applyVisualSettings() {
@@ -1823,6 +2436,7 @@
     root.setAttribute('data-colorblind', settings.colorblind);
     root.setAttribute('data-grid-style', settings.gridStyle || 'dots');
     root.setAttribute('data-reduced-motion', settings.reducedMotion ? 'true' : 'false');
+    window.FlowI18n?.applyToDom?.(settings.language || 'it');
 
     const fontMap = {
       Inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
@@ -1843,14 +2457,42 @@
     }
 
     const disabledSet = new Set(settings.disabledBlocks || []);
+    const fnOn = isToolEnabled('functions');
+    const extraOn = isToolEnabled('extraShapes');
+    const connNoteOn = isToolEnabled('connectorAndNote');
+    const advBlocksOn = isToolEnabled('advancedBlocks');
+    const importOn = isToolEnabled('importCode');
+    const codePaneOn = isToolEnabled('codePane');
+    const presentOn = isToolEnabled('presentMode');
+    const collabOn = isToolEnabled('collab');
+    const autoLayoutOn = isToolEnabled('autoLayout');
+    const advExportOn = isToolEnabled('advancedExport');
+    const bpOn = isToolEnabled('breakpoints');
+    const traceOn = isToolEnabled('traceTable');
+    const stepBackOn = isToolEnabled('stepBack');
+    const inspPalOn = isToolEnabled('inspectorAndPalette');
+    const practiceRunOn = isToolEnabled('practiceRun');
+
     document.querySelectorAll('#shape-palette .shape-item').forEach((el) => {
-      const key = el.dataset.shape === 'input' ? 'io' : el.dataset.shape;
-      el.classList.toggle('hidden', disabledSet.has(key));
+      const sh = el.dataset.shape;
+      const key = sh === 'input' ? 'io' : sh;
+      let hide = disabledSet.has(key);
+      if (sh === 'call' && !fnOn) hide = true;
+      if ((sh === 'connector' || sh === 'note') && !connNoteOn) hide = true;
+      if ((sh === 'for' || sh === 'vartable') && !advBlocksOn) hide = true;
+      el.classList.toggle('hidden', hide);
     });
+    document.querySelector('details.other-shapes-details')?.classList.toggle('hidden', !extraOn);
+    const propTypeCallOpt = document.querySelector('#prop-type option[value="call"]');
+    if (propTypeCallOpt) propTypeCallOpt.hidden = !fnOn;
 
     const qmSet = new Set(settings.quickMenuItems || []);
     document.querySelectorAll('#port-quick-menu button[data-action]').forEach((btn) => {
-      btn.classList.toggle('hidden', !qmSet.has(btn.dataset.action));
+      const act = btn.dataset.action;
+      let hide = !qmSet.has(act);
+      if (act === 'connector' && !connNoteOn) hide = true;
+      if (act === 'for' && !advBlocksOn) hide = true;
+      btn.classList.toggle('hidden', hide);
     });
 
     const tracciaWrap = document.getElementById('traccia-compartment');
@@ -1860,9 +2502,64 @@
       else tracciaWrap.classList.add(`mode-${settings.tracciaMode}`);
     }
 
-    document.getElementById('btn-notes-topbar')?.classList.toggle('hidden', settings.notesControlPos !== 'topbar');
-    document.getElementById('btn-notes-floating')?.classList.toggle('hidden', settings.notesControlPos !== 'floating');
+    document.getElementById('btn-notes-topbar')?.classList.toggle('hidden', !connNoteOn || settings.notesControlPos !== 'topbar');
+    document.getElementById('btn-notes-floating')?.classList.toggle('hidden', !connNoteOn || settings.notesControlPos !== 'floating');
     document.getElementById('minimap-box')?.classList.toggle('hidden', !settings.showMinimap);
+    document.getElementById('subprogram-tabs-bar')?.classList.toggle('hidden', !fnOn);
+    document.getElementById('btn-import-code')?.classList.toggle('hidden', !importOn);
+    document.getElementById('quick-tile-code')?.classList.toggle('hidden', !importOn);
+    document.getElementById('btn-quick-import-code')?.classList.toggle('hidden', !importOn);
+    document.getElementById('btn-codegen')?.classList.toggle('hidden', !codePaneOn);
+    document.getElementById('resume-btn-code')?.classList.toggle('hidden', !codePaneOn);
+    if (!codePaneOn) document.getElementById('code-pane')?.classList.add('hidden');
+    document.getElementById('btn-present')?.classList.toggle('hidden', !presentOn);
+    document.querySelector('.collab-anchor')?.classList.toggle('hidden', !collabOn);
+    document.getElementById('quick-tile-join')?.classList.toggle('hidden', !collabOn);
+    document.getElementById('btn-auto-layout')?.classList.toggle('hidden', !autoLayoutOn);
+    document.getElementById('btn-export-svg')?.classList.toggle('hidden', !advExportOn);
+    document.getElementById('btn-export-mermaid')?.classList.toggle('hidden', !advExportOn);
+    document.getElementById('btn-share-quick')?.classList.toggle('hidden', !advExportOn || isSchoolBlocked('share'));
+    document.getElementById('sim-btn-continue-bp')?.classList.toggle('hidden', !bpOn);
+    document.getElementById('sim-tab-trace')?.classList.toggle('hidden', !traceOn);
+    if (!traceOn) {
+      document.getElementById('sim-trace-actions')?.classList.add('hidden');
+      document.getElementById('sim-trace-wrap')?.classList.add('hidden');
+    }
+    document.getElementById('sim-btn-step-back')?.classList.toggle('hidden', !stepBackOn);
+    document.getElementById('btn-toggle-inspector')?.classList.toggle('hidden', !inspPalOn);
+    document.getElementById('btn-cmd-palette')?.classList.toggle('hidden', !inspPalOn);
+    document.getElementById('btn-toggle-minimap')?.classList.toggle('hidden', !inspPalOn);
+    document.getElementById('btn-run-practice-code')?.classList.toggle('hidden', !practiceRunOn);
+
+    // Quick Classroom button in topbar for Teacher level (when not in student school mode)
+    const isTeacherUi = settings.uiLevel === 'teacher' && !(schoolConfig && schoolConfig.active);
+    let teacherTopBtn = document.getElementById('btn-teacher-class-quick');
+    if (isTeacherUi) {
+      if (!teacherTopBtn) {
+        const rightBar = document.querySelector('.topbar-right');
+        if (rightBar) {
+          teacherTopBtn = document.createElement('button');
+          teacherTopBtn.type = 'button';
+          teacherTopBtn.id = 'btn-teacher-class-quick';
+          teacherTopBtn.className = 'tool-btn';
+          teacherTopBtn.textContent = settings.language === 'en' ? 'Classroom' : 'Classe';
+          teacherTopBtn.addEventListener('click', () => { activeCategory = 'school'; openSettingsModal(); });
+          rightBar.insertBefore(teacherTopBtn, rightBar.firstChild);
+        }
+      }
+      if (teacherTopBtn) {
+        teacherTopBtn.textContent = settings.language === 'en' ? 'Classroom' : 'Classe';
+        teacherTopBtn.classList.remove('hidden');
+      }
+    } else if (teacherTopBtn) {
+      teacherTopBtn.classList.add('hidden');
+    }
+
+    const simSpeedEl = document.getElementById('sim-speed');
+    if (simSpeedEl && settings.simDefaultSpeed !== undefined) {
+      const spd = Math.max(1, Math.min(10, Number(settings.simDefaultSpeed) || 6));
+      simSpeedEl.value = String(spd);
+    }
 
     applyLanguage();
     window.FlowCollab?.setDesktopTheme?.(resolveTheme());
@@ -1943,6 +2640,7 @@
     const query = (searchEl ? searchEl.value : '').trim().toLowerCase();
     const categories = [
       { id: 'appearance', label: t('catAppearance') },
+      { id: 'tools', label: settings.language === 'en' ? 'Interface & Buttons' : 'Interfaccia e Pulsanti' },
       { id: 'interface', label: t('catInterface') },
       { id: 'saveshare', label: t('catSaveShare') },
       { id: 'school', label: settings.language === 'en' ? 'Classroom' : 'Classe' },
@@ -2059,6 +2757,123 @@
         ],
       },
       {
+        cat: 'tools',
+        items: [
+          {
+            title: isIt ? 'Livello interfaccia' : 'Interface level',
+            desc: isIt ? 'Applica subito un preset di pulsanti e strumenti (personalizzabile qui sotto)' : 'Apply a preset of visible buttons and tools (customizable below)',
+            control: makeSelect([
+              ['beginner', isIt ? 'Primi passi (Ragazzi)' : 'Beginner'],
+              ['student', isIt ? 'Studente (Superiori)' : 'Student'],
+              ['advanced', isIt ? 'Avanzato / Adulto' : 'Advanced'],
+              ['teacher', isIt ? 'Professore / Docente' : 'Teacher'],
+            ], settings.uiLevel || 'student', (v) => {
+              applyUiLevelPreset(v);
+              renderSettingsModal(false);
+            }),
+          },
+          {
+            title: isIt ? 'Personalizza pulsanti e strumenti' : 'Customize buttons & tools',
+            desc: isIt ? 'Attiva o nascondi i singoli strumenti. Le regole della Classe hanno sempre la priorità.' : 'Toggle individual tools. Classroom policies always take precedence.',
+            fullWidth: true,
+            control: (() => {
+              const wrap = document.createElement('div');
+              wrap.className = 'tools-groups-wrap';
+              const vt = settings.visibleTools || DEFAULT_SETTINGS.visibleTools;
+              const makeToolRow = (key, label, desc, isCustom = false, customGet = null, customSet = null) => {
+                const blocked = !isCustom && isToolBlockedBySchool(key);
+                const row = document.createElement('div');
+                row.className = `tools-toggle-row${blocked ? ' is-locked' : ''}`;
+                const meta = document.createElement('div');
+                meta.className = 'tools-toggle-meta';
+                meta.innerHTML = `<div class="tools-toggle-title"></div><div class="tools-toggle-desc"></div>`;
+                meta.querySelector('.tools-toggle-title').textContent = label;
+                meta.querySelector('.tools-toggle-desc').textContent = desc;
+                const right = document.createElement('div');
+                right.className = 'tools-toggle-right';
+                if (blocked) {
+                  const badge = document.createElement('span');
+                  badge.className = 'school-managed-badge';
+                  badge.textContent = isIt ? 'Gestito dalla classe' : 'Managed by class';
+                  right.appendChild(badge);
+                }
+                const checked = isCustom ? customGet() : (!blocked && vt[key] !== false);
+                const sw = makeToggle(checked, (v) => {
+                  if (blocked) return;
+                  if (isCustom) {
+                    customSet(v);
+                  } else {
+                    if (!settings.visibleTools) settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools };
+                    settings.visibleTools[key] = v;
+                    if (key === 'functions') settings.showSubprogramTabs = v;
+                    if (key === 'breakpoints') settings.simBreakpointsEnabled = v;
+                    saveSettings();
+                    applyVisualSettings();
+                  }
+                });
+                if (blocked) {
+                  const inp = sw.querySelector('input');
+                  if (inp) inp.disabled = true;
+                }
+                right.appendChild(sw);
+                row.appendChild(meta);
+                row.appendChild(right);
+                return row;
+              };
+
+              const groups = [
+                {
+                  title: isIt ? 'Blocchi e Foglio' : 'Blocks & Canvas',
+                  rows: [
+                    ['functions', isIt ? 'Funzioni (+ Funzione)' : 'Functions (+ Function)', isIt ? 'Barra sottoprogrammi e blocco Funzione' : 'Subprograms bar and Function block'],
+                    ['extraShapes', isIt ? 'Altre figure decorative' : 'Extra decorative shapes', isIt ? 'Esagono, cerchio, triangolo, cilindro, testo libero' : 'Hexagon, circle, triangle, cylinder, free text'],
+                    ['connectorAndNote', isIt ? 'Connettori e Note' : 'Connectors & Notes', isIt ? 'Blocchi Connettore, Nota e pulsante Note' : 'Connector, Note blocks and Notes button'],
+                    ['advancedBlocks', isIt ? 'Ciclo For e Tabella Variabili' : 'For Loop & Variables Table', isIt ? 'Disattiva per iniziare solo con sequenza e If' : 'Turn off to start with sequence and If only'],
+                    ['autoLayout', isIt ? 'Riordina automatico' : 'Auto-layout', isIt ? 'Pulsante Riordina nella barra e nel menu destro' : 'Auto-layout button in toolbar and context menu'],
+                    ['inspectorAndPalette', isIt ? 'Proprietà, Comandi e Mappa' : 'Inspector, Commands & Map', isIt ? 'Voci avanzate nel menu Altro e pulsante Mappa' : 'Advanced More-menu items and Map button'],
+                  ],
+                  extras: [
+                    makeToolRow('_minimap', isIt ? 'Minimappa visibile' : 'Show minimap', isIt ? 'Riquadro navigazione in basso a destra' : 'Navigation box in bottom-right corner', true, () => settings.showMinimap !== false, (v) => { settings.showMinimap = v; saveSettings(); applyVisualSettings(); }),
+                    makeToolRow('_traccia', isIt ? 'Barra Traccia' : 'Prompt bar', isIt ? 'Riquadro in alto per il testo dell\'esercizio' : 'Top bar for the exercise prompt', true, () => settings.tracciaMode !== 'hidden', (v) => { settings.tracciaMode = v ? 'top' : 'hidden'; saveSettings(); applyVisualSettings(); }),
+                  ],
+                },
+                {
+                  title: isIt ? 'Debug e Simulatore' : 'Debug & Simulator',
+                  rows: [
+                    ['breakpoints', isIt ? 'Breakpoint cliccabili' : 'Clickable breakpoints', isIt ? 'Pallino rosso sui blocchi e tasto Breakpoint' : 'Red dot on blocks and Breakpoint button'],
+                    ['traceTable', isIt ? 'Tabella di Traccia' : 'Trace Table', isIt ? 'Scheda cronologia passi ed export CSV/PNG' : 'Step history tab and CSV/PNG export'],
+                    ['stepBack', isIt ? 'Passo indietro' : 'Step back', isIt ? 'Pulsante Indietro nel simulatore' : 'Step-back button in simulator'],
+                  ],
+                },
+                {
+                  title: isIt ? 'Codice e Condivisione' : 'Code & Sharing',
+                  rows: [
+                    ['codePane', isIt ? 'Pannello Codice' : 'Code Pane', isIt ? 'Generazione codice e modalità Scrivi tu' : 'Code generation and Write code mode'],
+                    ['importCode', isIt ? 'Da codice (importa)' : 'From code (import)', isIt ? 'Converti codice C/Python/JS in flowchart' : 'Convert C/Python/JS code to flowchart'],
+                    ['presentMode', isIt ? 'Presentazione' : 'Presentation mode', isIt ? 'Modalità lavagna e presentazione passo-passo' : 'Whiteboard and step-by-step presentation'],
+                    ['collab', isIt ? 'Collaborazione dal vivo' : 'Live collaboration', isIt ? 'Stanze condivise in tempo reale' : 'Real-time shared rooms'],
+                    ['advancedExport', isIt ? 'Esportazioni avanzate' : 'Advanced exports', isIt ? 'SVG, testo diagramma (Mermaid) e Link/QR' : 'SVG, Mermaid text, and Link/QR'],
+                  ],
+                },
+              ];
+
+              for (const grp of groups) {
+                const sec = document.createElement('div');
+                sec.className = 'tools-group-sec';
+                const h = document.createElement('div');
+                h.className = 'tools-group-title';
+                h.textContent = grp.title;
+                sec.appendChild(h);
+                for (const [k, lbl, dsc] of grp.rows) sec.appendChild(makeToolRow(k, lbl, dsc));
+                if (grp.extras) grp.extras.forEach((el) => sec.appendChild(el));
+                wrap.appendChild(sec);
+              }
+              return wrap;
+            })(),
+          },
+        ],
+      },
+      {
         cat: 'interface',
         items: [
           {
@@ -2104,6 +2919,68 @@
             desc: '',
             control: makeToggle(settings.showMinimap, (v) => {
               settings.showMinimap = v; saveSettings(); applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Profilo utente' : 'User profile',
+            desc: isIt ? 'Applica un preset rapido per il tuo livello (personalizzabile sotto)' : 'Apply a quick preset for your role (customizable below)',
+            control: makeSelect([
+              ['student_basic', isIt ? 'Studente (Primi passi)' : 'Student (Getting started)'],
+              ['student_advanced', isIt ? 'Studente (Avanzato)' : 'Student (Advanced)'],
+              ['teacher', isIt ? 'Professore / Docente' : 'Teacher / Instructor'],
+            ], settings.userRole || 'student_advanced', (v) => {
+              applyRolePreset(v);
+              renderSettingsModal(false);
+            }),
+          },
+          {
+            title: isIt ? 'Barra sottoprogrammi / funzioni' : 'Subprograms / functions bar',
+            desc: isIt ? 'Mostra le schede main e + Funzione sopra il foglio' : 'Show main and + Function tabs above the canvas',
+            control: makeToggle(settings.showSubprogramTabs !== false, (v) => {
+              settings.showSubprogramTabs = v; saveSettings(); applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Modalità predefinita pannello Codice' : 'Default Code pane mode',
+            desc: isIt ? 'Scelta iniziale all\'apertura del pannello Codice su nuovi progetti' : 'Initial behavior when opening the Code pane on new projects',
+            control: makeSelect([
+              ['ask', isIt ? 'Chiedi ogni volta' : 'Ask per project'],
+              ['auto', isIt ? 'Genera automaticamente' : 'Generate automatically'],
+              ['practice', isIt ? 'Esercitati ("Scrivi tu")' : 'Practice ("Write code")'],
+            ], settings.defaultCodeMode || 'ask', (v) => {
+              settings.defaultCodeMode = v; saveSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Consigli di stile in "Scrivi tu"' : 'Style tips in "Write code"',
+            desc: isIt ? 'Se disattivo, mostra solo gli errori sintattici, funzionali o runtime' : 'When off, hides style warnings and shows only real errors',
+            control: makeToggle(settings.checkerShowStyleWarnings !== false, (v) => {
+              settings.checkerShowStyleWarnings = v; saveSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Breakpoint cliccabili sui blocchi' : 'Clickable block breakpoints',
+            desc: isIt ? 'Mostra il pallino rosso sui blocchi e il pulsante Breakpoint nel simulatore' : 'Show red breakpoint dots on blocks and Breakpoint button in simulator',
+            control: makeToggle(settings.simBreakpointsEnabled !== false, (v) => {
+              settings.simBreakpointsEnabled = v; saveSettings(); applyVisualSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Vista predefinita Simulatore' : 'Default Simulator view',
+            desc: isIt ? 'Scheda aperta automaticamente all\'avvio del simulatore' : 'Tab opened automatically when starting the simulator',
+            control: makeSelect([
+              ['vars', isIt ? 'Variabili live' : 'Live Variables'],
+              ['trace', isIt ? 'Tabella di Traccia' : 'Trace Table'],
+            ], settings.simDefaultView || 'vars', (v) => {
+              settings.simDefaultView = v; saveSettings();
+            }),
+          },
+          {
+            title: isIt ? 'Velocità predefinita Simulatore' : 'Default Simulator speed',
+            desc: isIt ? `Livello ${settings.simDefaultSpeed ?? 6}/10 (3 = Didattica, 6 = Normale, 9 = Veloce)` : `Level ${settings.simDefaultSpeed ?? 6}/10 (3 = Didactic, 6 = Normal, 9 = Fast)`,
+            control: makeRange(1, 10, 1, settings.simDefaultSpeed ?? 6, (v) => {
+              settings.simDefaultSpeed = Math.max(1, Math.min(10, Number(v) || 6));
+              saveSettings(); applyVisualSettings(); renderSettingsModal(false);
             }),
           },
           {
@@ -2192,6 +3069,95 @@
                   window.FlowCollab?.setCursorMode?.(v);
                 })
               );
+
+              // Exposed previously-orphan DEFAULT_SETTINGS options
+              const fbKeyInp = document.createElement('input');
+              fbKeyInp.type = 'password';
+              fbKeyInp.className = 'school-input';
+              fbKeyInp.placeholder = 'AIza... (opzionale per Firebase Auth)';
+              fbKeyInp.value = settings.firebaseApiKey || '';
+              fbKeyInp.addEventListener('change', () => {
+                settings.firebaseApiKey = fbKeyInp.value.trim();
+                fbAuthCache = null;
+                saveSettings();
+              });
+              addAdvRow(isIt ? 'Firebase Web API Key (Classe blindata)' : 'Firebase Web API Key (Locked Class)', fbKeyInp);
+
+              addAdvRow(
+                isIt ? 'Formato salvataggio predefinito' : 'Default save format',
+                makeSelect([
+                  ['flowdraw', '.flowdraw (compatto)'],
+                  ['json', '.json (leggibile)'],
+                ], settings.saveFormat || 'flowdraw', (v) => {
+                  settings.saveFormat = v; saveSettings();
+                })
+              );
+
+              addAdvRow(
+                isIt ? 'Sensibilità zoom' : 'Zoom sensitivity',
+                makeRange(0.5, 2.0, 0.1, settings.zoomSensitivity ?? 1.0, (v) => {
+                  settings.zoomSensitivity = Number(v); saveSettings();
+                }, (v) => `${Number(v).toFixed(1)}x`)
+              );
+
+              addAdvRow(
+                isIt ? 'Sensibilità trascinamento' : 'Pan sensitivity',
+                makeRange(0.5, 2.0, 0.1, settings.panSensitivity ?? 1.0, (v) => {
+                  settings.panSensitivity = Number(v); saveSettings();
+                }, (v) => `${Number(v).toFixed(1)}x`)
+              );
+
+              addAdvRow(
+                isIt ? 'Limite cronologia Annulla' : 'Undo history limit',
+                makeRange(20, 200, 10, settings.historyLimit ?? 60, (v) => {
+                  settings.historyLimit = Number(v); saveSettings();
+                }, (v) => `${v}`)
+              );
+
+              const vtTitleInp = document.createElement('input');
+              vtTitleInp.type = 'text';
+              vtTitleInp.className = 'school-input';
+              vtTitleInp.value = (settings.varTable && settings.varTable.title) || 'Tabella Variabili';
+              vtTitleInp.addEventListener('change', () => {
+                settings.varTable = { ...(settings.varTable || DEFAULT_SETTINGS.varTable), title: vtTitleInp.value.trim() || 'Tabella Variabili' };
+                saveSettings(); applyVisualSettings();
+              });
+              addAdvRow(isIt ? 'Titolo Tabella Variabili' : 'Variables Table title', vtTitleInp);
+
+              addAdvRow(
+                isIt ? 'Pulsanti Tabella Variabili' : 'Variables Table buttons',
+                makeSelect([
+                  ['both', isIt ? 'Righe e Colonne' : 'Rows & Columns'],
+                  ['rows', isIt ? 'Solo Righe' : 'Rows only'],
+                  ['cols', isIt ? 'Solo Colonne' : 'Columns only'],
+                  ['none', isIt ? 'Nessuno' : 'None'],
+                ], (settings.varTable && settings.varTable.buttonMode) || 'both', (v) => {
+                  settings.varTable = { ...(settings.varTable || DEFAULT_SETTINGS.varTable), buttonMode: v };
+                  saveSettings(); applyVisualSettings();
+                })
+              );
+
+              const disInp = document.createElement('input');
+              disInp.type = 'text';
+              disInp.className = 'school-input';
+              disInp.placeholder = 'es: hexagon, triangle, cylinder';
+              disInp.value = Array.isArray(settings.disabledBlocks) ? settings.disabledBlocks.join(', ') : '';
+              disInp.addEventListener('change', () => {
+                settings.disabledBlocks = disInp.value.split(',').map((s) => s.trim()).filter(Boolean);
+                saveSettings(); applyVisualSettings();
+              });
+              addAdvRow(isIt ? 'Blocchi nascosti nella palette' : 'Hidden palette blocks', disInp);
+
+              const qmInp = document.createElement('input');
+              qmInp.type = 'text';
+              qmInp.className = 'school-input';
+              qmInp.value = Array.isArray(settings.quickMenuItems) ? settings.quickMenuItems.join(', ') : DEFAULT_SETTINGS.quickMenuItems.join(', ');
+              qmInp.addEventListener('change', () => {
+                const list = qmInp.value.split(',').map((s) => s.trim()).filter(Boolean);
+                settings.quickMenuItems = list.length ? list : DEFAULT_SETTINGS.quickMenuItems.slice();
+                saveSettings(); applyVisualSettings();
+              });
+              addAdvRow(isIt ? 'Voci menu rapido porte' : 'Port quick-menu items', qmInp);
 
               const taC = document.createElement('textarea');
               taC.className = 'settings-textarea';
@@ -2660,14 +3626,342 @@
     }
   }
 
-  // --- First-Run Student Onboarding Wizard with Live Animated Previews ---
+  // --- First-Run Student Onboarding Wizard (6 Steps with Live Animated Previews) ---
   let onboardingStep = 0;
+  const ONBOARDING_TOTAL_STEPS = 6;
+  let onboardingKeyHandler = null;
 
-  function buildArrowPreviewSvg(arrowMode, isDark) {
+  function obT(key, fallback = '') {
+    if (window.FlowI18n && typeof window.FlowI18n.t === 'function') {
+      return window.FlowI18n.t(key, settings.language || 'it');
+    }
+    return fallback || key;
+  }
+
+  function obEscapeHtml(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function buildRolePreviewSvg(level, isDark) {
+    const lvl = UI_LEVEL_PRESETS[level] ? level : 'student';
+    const vt = UI_LEVEL_PRESETS[lvl].visibleTools;
+    const isTeacher = lvl === 'teacher';
+    const enabledCount = Object.values(vt).filter(Boolean).length;
+    const totalCount = Object.keys(vt).length;
+    const bg = isDark ? '#0f1014' : '#f8fafc';
+    const panel = isDark ? '#18181b' : '#ffffff';
+    const border = isDark ? '#27272a' : '#e2e8f0';
+    const muted = isDark ? '#71717a' : '#94a3b8';
+    const textCol = isDark ? '#f4f4f5' : '#0f172a';
+    const isIt = settings.language !== 'en';
+
+    const statusText = lvl === 'beginner'
+      ? (isIt ? `Interfaccia pulita: ${enabledCount} strumenti essenziali` : `Clean UI: ${enabledCount} essential tools`)
+      : lvl === 'student'
+        ? (isIt ? `Scuola Superiore: ${enabledCount}/${totalCount} strumenti` : `High School: ${enabledCount}/${totalCount} tools`)
+        : isTeacher
+          ? (isIt ? 'Workspace completo + gestione Classe' : 'Full workspace + Classroom tools')
+          : (isIt ? 'Workspace completo: tutti gli strumenti attivi' : 'Full workspace: all tools enabled');
+
+    return `
+      <svg class="onboarding-svg-preview ob-role-svg" viewBox="0 0 300 198" style="background:${bg}">
+        <!-- Mini Topbar -->
+        <rect x="0" y="0" width="300" height="26" fill="${panel}" stroke="${border}" stroke-width="1"/>
+        <circle cx="12" cy="13" r="3.5" fill="#3b82f6"/>
+        <text x="21" y="16.5" font-size="9.5" font-weight="700" fill="${textCol}">FlowDraw</text>
+        <g class="ob-ui-part" opacity="${vt.presentMode ? '1' : '0.18'}">
+          <rect x="128" y="6" width="38" height="14" rx="4" fill="${isDark ? '#1e293b' : '#f1f5f9'}" stroke="${border}" stroke-width="1"/>
+          <text x="147" y="15.5" text-anchor="middle" font-size="7" font-weight="600" fill="${textCol}">${isIt ? 'Presenta' : 'Present'}</text>
+        </g>
+        <rect x="171" y="6" width="34" height="14" rx="4" fill="${isDark ? '#1e293b' : '#eff6ff'}" stroke="#3b82f6" stroke-width="1"/>
+        <text x="188" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3b82f6">${isIt ? 'Esegui' : 'Run'}</text>
+        <g class="ob-ui-part" opacity="${vt.codePane ? '1' : '0.18'}">
+          <rect x="210" y="6" width="35" height="14" rx="4" fill="${isDark ? '#1e293b' : '#f1f5f9'}" stroke="${border}" stroke-width="1"/>
+          <text x="227.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="600" fill="${textCol}">${isIt ? 'Codice' : 'Code'}</text>
+        </g>
+        <g class="ob-ui-part${isTeacher ? ' ob-highlight-pop' : ''}" opacity="${isTeacher ? '1' : '0.22'}">
+          <rect x="250" y="5" width="43" height="16" rx="5" fill="${isTeacher ? '#4f46e5' : (isDark ? '#27272a' : '#e2e8f0')}"/>
+          <text x="271.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="${isTeacher ? '#ffffff' : muted}">${isIt ? 'Classe' : 'Class'}</text>
+        </g>
+
+        <!-- Mini Left Palette -->
+        <rect x="0" y="26" width="70" height="172" fill="${panel}" stroke="${border}" stroke-width="1"/>
+        <rect x="8" y="36" width="54" height="18" rx="9" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="1.3"/>
+        <text x="35" y="48" text-anchor="middle" font-size="7.5" font-weight="600" fill="${textCol}">${isIt ? 'Inizio' : 'Start'}</text>
+        <rect x="8" y="60" width="54" height="18" rx="3" fill="${isDark ? '#1e1b4b' : '#eef2ff'}" stroke="#4f46e5" stroke-width="1.3"/>
+        <text x="35" y="72" text-anchor="middle" font-size="7.5" font-weight="600" fill="${textCol}">${isIt ? 'Processo' : 'Process'}</text>
+        <polygon points="14,84 62,84 56,102 8,102" fill="${isDark ? '#500724' : '#fdf2f8'}" stroke="#db2777" stroke-width="1.3"/>
+        <text x="35" y="96" text-anchor="middle" font-size="7.5" font-weight="600" fill="${textCol}">I / O</text>
+        <polygon points="35,107 61,118 35,129 9,118" fill="${isDark ? '#451a03' : '#fffbeb'}" stroke="#d97706" stroke-width="1.3"/>
+        <text x="35" y="120.5" text-anchor="middle" font-size="7" font-weight="700" fill="${textCol}">If</text>
+        <g class="ob-ui-part${vt.functions ? ' ob-highlight-pop' : ''}" opacity="${vt.functions ? '1' : '0.16'}">
+          <rect x="8" y="136" width="54" height="20" rx="3" fill="${isDark ? '#042f2e' : '#f0fdfa'}" stroke="#0d9488" stroke-width="1.5"/>
+          <line x1="14" y1="136" x2="14" y2="156" stroke="#0d9488" stroke-width="1.2"/>
+          <line x1="56" y1="136" x2="56" y2="156" stroke="#0d9488" stroke-width="1.2"/>
+          <text x="35" y="149" text-anchor="middle" font-size="7.2" font-weight="700" fill="#0d9488">${isIt ? 'Funzione' : 'Function'}</text>
+        </g>
+
+        <!-- Subprogram Tabs Bar -->
+        <g class="ob-ui-part${vt.functions ? ' ob-highlight-pop' : ''}" opacity="${vt.functions ? '1' : '0.14'}">
+          <rect x="78" y="33" width="214" height="20" rx="6" fill="${panel}" stroke="${vt.functions ? '#0d9488' : border}" stroke-width="1.2"/>
+          <rect x="82" y="36" width="38" height="14" rx="4" fill="${isDark ? '#1e293b' : '#eff6ff'}"/>
+          <text x="101" y="45.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3b82f6">main</text>
+          <rect x="124" y="36" width="58" height="14" rx="4" fill="${isDark ? '#042f2e' : '#f0fdfa'}" stroke="#0d9488" stroke-width="0.9"/>
+          <text x="153" y="45.5" text-anchor="middle" font-size="7.2" font-weight="700" fill="#0d9488">${isIt ? '+ Funzione' : '+ Function'}</text>
+        </g>
+
+        <!-- Mini Canvas Flowchart -->
+        <line x1="185" y1="84" x2="185" y2="104" stroke="#3b82f6" stroke-width="1.8" class="ob-flow-anim"/>
+        <line x1="185" y1="130" x2="185" y2="150" stroke="#3b82f6" stroke-width="1.8" class="ob-flow-anim"/>
+        <rect x="148" y="64" width="74" height="20" rx="10" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="1.6"/>
+        <text x="185" y="77" text-anchor="middle" font-size="8.5" font-weight="700" fill="${textCol}">${isIt ? 'Inizio' : 'Start'}</text>
+
+        <rect x="132" y="104" width="106" height="26" rx="4" fill="${panel}" stroke="#4f46e5" stroke-width="1.8"/>
+        <text x="185" y="120" text-anchor="middle" font-size="8.5" font-weight="600" fill="${textCol}">${vt.functions ? 'ris = media(v, n)' : 'somma = a + b'}</text>
+        ${vt.breakpoints ? '<circle cx="124" cy="112" r="4.5" fill="#ef4444" class="ob-bp-pulse"/>' : ''}
+
+        <rect x="148" y="150" width="74" height="20" rx="10" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="1.6"/>
+        <text x="185" y="163" text-anchor="middle" font-size="8.5" font-weight="700" fill="${textCol}">${isIt ? 'Fine' : 'End'}</text>
+
+        <!-- Role status chip -->
+        <rect x="78" y="176" width="214" height="16" rx="4" fill="${isDark ? '#1e293b' : '#eef2ff'}"/>
+        <text x="185" y="187" text-anchor="middle" font-size="7.8" font-weight="700" fill="#4f46e5">${statusText}</text>
+      </svg>`;
+  }
+
+  function highlightMiniCode(code, lang) {
+    const esc = obEscapeHtml;
+    const isPy = lang === 'python';
+    const isPseudo = lang === 'pseudocode';
+    const kwSet = isPseudo
+      ? new Set(['ALGORITMO', 'INIZIO', 'FINE', 'LEGGI', 'SCRIVI', 'REALE', 'INTERO'])
+      : isPy
+        ? new Set(['def', 'return', 'if', 'else', 'for', 'in', 'range', 'while'])
+        : lang === 'javascript'
+          ? new Set(['let', 'const', 'function', 'return', 'if', 'else', 'for'])
+          : new Set(['return', 'if', 'else', 'for', 'while']);
+    const typeSet = isPseudo
+      ? new Set([])
+      : isPy
+        ? new Set(['int', 'float'])
+        : lang === 'javascript'
+          ? new Set(['Number', 'console'])
+          : new Set(['int', 'float', 'double', 'void']);
+    const fnSet = isPy
+      ? new Set(['print', 'input'])
+      : lang === 'javascript'
+        ? new Set(['log', 'prompt'])
+        : new Set(['printf', 'scanf', 'main']);
+
+    const tokenRe = isPy
+      ? /(#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:[.,]\d+)?\b|\b[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_]*\b)/g
+      : /(\/\/[^\n]*|^\s*#[A-Za-z_]+[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:[.,]\d+)?\b|\b[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_]*\b)/gm;
+
+    let out = '', last = 0, m;
+    while ((m = tokenRe.exec(code)) !== null) {
+      if (m.index > last) out += esc(code.slice(last, m.index));
+      const tok = m[0];
+      if ((!isPy && tok.startsWith('//')) || (isPy && tok.startsWith('#'))) out += `<span class="tok-com">${esc(tok)}</span>`;
+      else if (!isPy && /^\s*#/.test(tok)) out += `<span class="tok-pre">${esc(tok)}</span>`;
+      else if (tok.startsWith('"') || tok.startsWith("'")) out += `<span class="tok-str">${esc(tok)}</span>`;
+      else if (/^\d/.test(tok)) out += `<span class="tok-num">${esc(tok)}</span>`;
+      else if (kwSet.has(tok)) out += `<span class="tok-kw">${esc(tok)}</span>`;
+      else if (typeSet.has(tok)) out += `<span class="tok-type">${esc(tok)}</span>`;
+      else if (fnSet.has(tok)) out += `<span class="tok-fn">${esc(tok)}</span>`;
+      else out += esc(tok);
+      last = tokenRe.lastIndex;
+    }
+    if (last < code.length) out += esc(code.slice(last));
+    return out;
+  }
+
+  function buildLangCodePreviewHtml(lang, cMainStyle, decSep) {
+    const numExample = decSep === ',' ? '7,5' : '7.5';
+    const twoDec = '2.0';
+    let code = '';
+    if (lang === 'python') {
+      code = `# Output esempio: Media = ${numExample}\na = int(input())\nb = int(input())\nsomma = a + b\nmedia = somma / ${twoDec}\nprint("Media:", media)`;
+    } else if (lang === 'javascript') {
+      code = `// Output esempio: Media = ${numExample}\nlet a = Number(prompt("a:"));\nlet b = Number(prompt("b:"));\nlet somma = a + b;\nlet media = somma / ${twoDec};\nconsole.log("Media:", media);`;
+    } else if (lang === 'pseudocode') {
+      code = `// Output esempio: Media = ${numExample}\nINIZIO\n  LEGGI a, b\n  somma ← a + b\n  media ← somma / 2\n  SCRIVI "Media:", media\nFINE`;
+    } else {
+      const mainSig = cMainStyle === 'void' ? 'int main(void)' : 'int main()';
+      code = `#include <stdio.h>\n// Output esempio: Media = ${numExample}\n${mainSig} {\n    int a, b, somma;\n    float media;\n    scanf("%d %d", &a, &b);\n    somma = a + b;\n    media = somma / 2.0f;\n    printf("Media: %.1f\\n", media);\n    return 0;\n}`;
+    }
+    return `<pre class="onboarding-code-preview ob-syntax-code">${highlightMiniCode(code, lang)}</pre>
+      <div class="ob-decimal-chip"><span>${settings.language === 'en' ? 'Formatted output:' : 'Output formattato:'}</span><strong>Media: ${numExample}</strong></div>`;
+  }
+
+  function buildCodeAndVarPreviewHtml(codePaneOn, codeMode, showStyle, varTrig, fnOn, isDark, isIt) {
+    const bg = isDark ? '#141417' : '#ffffff';
+    const textCol = isDark ? '#f1f5f9' : '#1e293b';
+    const ioHtml = varTrig === 'none'
+      ? `<span>"Risultato:", somma</span>`
+      : `<span>Risultato: </span><span class="ob-var-pill">${obEscapeHtml(varTrig)}somma</span>`;
+
+    let paneBody = '';
+    if (!codePaneOn) {
+      paneBody = `<div class="ob-mini-ask-card"><strong>${isIt ? 'Solo Flowchart' : 'Flowchart only'}</strong><small>${isIt ? 'Pannello Codice nascosto per concentrarsi sulla logica' : 'Code pane hidden to focus on logic'}</small></div>`;
+    } else if (codeMode === 'ask') {
+      paneBody = `
+        <div class="ob-mini-ask-grid">
+          <div class="ob-mini-ask-card"><strong>${isIt ? 'Genera codice' : 'Generate code'}</strong><small>${isIt ? 'Sincronizzato' : 'Synced'}</small></div>
+          <div class="ob-mini-ask-card"><strong>${isIt ? 'Scrivi tu' : 'Write code'}</strong><small>${isIt ? 'Con correttore' : 'With checker'}</small></div>
+        </div>`;
+    } else if (codeMode === 'practice') {
+      paneBody = `
+        <div class="ob-mini-practice-code">${highlightMiniCode('while (i < n) { somma = somma + i; i++; }', 'c')}</div>
+        <div class="ob-mini-check-ok">✓ ${isIt ? 'Corretto (5/5 test)' : 'Correct (5/5 tests)'}</div>
+        ${showStyle ? `<div class="ob-mini-check-warn">⚠ ${isIt ? 'Stile: nel diagramma hai usato un ciclo FOR' : 'Style: flowchart uses a FOR loop'}</div>` : ''}`;
+    } else {
+      paneBody = `
+        <div class="ob-mini-practice-code">${highlightMiniCode('printf("Risultato: %d\\n", somma);\nreturn 0;', 'c')}</div>`;
+    }
+
+    return `
+      <div class="ob-split-preview">
+        <div class="ob-io-svg-card" style="background:${bg}">
+          <svg viewBox="0 0 260 66" class="ob-io-mini-svg">
+            ${fnOn ? `
+              <rect x="6" y="14" width="76" height="38" rx="4" fill="${isDark ? '#2e1065' : '#f5f3ff'}" stroke="#7c3aed" stroke-width="2" class="ob-highlight-pop"/>
+              <line x1="14" y1="14" x2="14" y2="52" stroke="#7c3aed" stroke-width="1.6"/>
+              <line x1="74" y1="14" x2="74" y2="52" stroke="#7c3aed" stroke-width="1.6"/>
+              <text x="44" y="36" text-anchor="middle" font-size="9" font-weight="700" fill="${isDark ? '#ddd6fe' : '#5b21b6'}">${isIt ? 'Funzione' : 'Function'}</text>
+              <line x1="82" y1="33" x2="97" y2="33" stroke="#7c3aed" stroke-width="1.8"/>
+              <polygon points="107,10 254,10 242,56 95,56" fill="${isDark ? '#052e16' : '#f0fdf4'}" stroke="#16a34a" stroke-width="2"/>
+              <foreignObject x="104" y="15" width="140" height="36">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="ob-io-fo-text" style="color:${textCol};font-size:10.5px">${ioHtml}</div>
+              </foreignObject>
+            ` : `
+              <polygon points="34,8 238,8 224,58 20,58" fill="${isDark ? '#052e16' : '#f0fdf4'}" stroke="#16a34a" stroke-width="2.2"/>
+              <text x="228" y="22" text-anchor="end" font-size="16" font-weight="700" fill="#16a34a">°</text>
+              <foreignObject x="32" y="14" width="190" height="38">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="ob-io-fo-text" style="color:${textCol}">${ioHtml}</div>
+              </foreignObject>
+            `}
+          </svg>
+        </div>
+        <div class="ob-mini-codepane">
+          <div class="ob-mini-codepane-head">
+            <span>${isIt ? 'Pannello Codice' : 'Code Pane'}</span>
+            <span class="ob-mini-mode-tag">${!codePaneOn ? (isIt ? 'Nascosto' : 'Hidden') : codeMode === 'auto' ? (isIt ? 'Automatico' : 'Auto') : codeMode === 'practice' ? (isIt ? 'Scrivi tu' : 'Practice') : (isIt ? 'Chiedi' : 'Ask')}</span>
+          </div>
+          ${paneBody}
+        </div>
+      </div>`;
+  }
+
+  function buildSimPreviewHtml(bpEnabled, simView, simSpeed, isDark, isIt) {
+    const spd = Number(simSpeed) || 6;
+    const durSec = spd <= 4 ? 6.4 : (spd >= 8 ? 1.8 : 3.6);
     const bg = isDark ? '#141417' : '#f8fafc';
-    const stroke = isDark ? '#94a3b8' : '#475569';
     const nodeFill = isDark ? '#1e293b' : '#ffffff';
     const textCol = isDark ? '#f1f5f9' : '#0f172a';
+    const stroke = isDark ? '#94a3b8' : '#475569';
+
+    const svgHtml = `
+      <div class="ob-sim-stage" style="--ob-sim-dur:${durSec}s">
+        ${bpEnabled ? `<div class="ob-sim-bp-badge">${obT('onboarding.s4_bp_badge', '⏸ Pausa sul breakpoint')}</div>` : ''}
+        <svg class="onboarding-svg-preview ob-sim-svg" viewBox="0 0 280 124" style="background:${bg}">
+          <defs>
+            <marker id="ob-sim-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0 1.5 L10 5 L0 8.5 z" fill="#3b82f6"/>
+            </marker>
+          </defs>
+          <!-- Loop edges -->
+          <line x1="140" y1="34" x2="140" y2="62" stroke="${stroke}" stroke-width="1.8" marker-end="url(#ob-sim-arr)"/>
+          <path d="M 196 80 L 246 80 L 246 21 L 204 21" fill="none" stroke="#3b82f6" stroke-width="1.8" marker-end="url(#ob-sim-arr)"/>
+          <path d="M 196 80 L 246 80 L 246 21 L 204 21" fill="none" stroke="#60a5fa" stroke-width="2" class="ob-flow-anim ob-sim-flow"/>
+
+          <!-- FOR block -->
+          <polygon points="78,8 190,8 202,21 190,34 78,34" fill="${isDark ? '#083344' : '#ecfeff'}" stroke="#0891b2" stroke-width="2" class="ob-sim-node-for"/>
+          <text x="136" y="24.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="${textCol}">for (i=0; i&lt;3; i++)</text>
+
+          <!-- Body block -->
+          <rect x="84" y="64" width="112" height="32" rx="4" fill="${nodeFill}" stroke="#4f46e5" stroke-width="2" class="ob-sim-node-body${bpEnabled ? ' has-bp' : ''}"/>
+          <text x="140" y="83.5" text-anchor="middle" font-size="10" font-weight="600" fill="${textCol}">somma = somma + i</text>
+
+          ${bpEnabled ? '<circle cx="76" cy="72" r="5" fill="#ef4444" class="ob-bp-pulse"/>' : ''}
+          <!-- Moving execution token -->
+          <circle cx="140" cy="21" r="4.5" fill="#10b981" class="ob-sim-cursor${bpEnabled ? ' bp-pause' : ''}"/>
+        </svg>
+      </div>`;
+
+    const tableHtml = simView === 'trace'
+      ? `
+        <div class="ob-sim-table-wrap">
+          <div class="ob-sim-table-head">${isIt ? 'Tabella di Traccia' : 'Trace Table'}</div>
+          <table class="ob-sim-table">
+            <thead><tr><th>#</th><th>${isIt ? 'Blocco' : 'Block'}</th><th>i</th><th>somma</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>for</td><td class="ob-cell-chg">0</td><td>0</td></tr>
+              <tr><td>2</td><td>for</td><td class="ob-cell-chg">1</td><td class="ob-cell-chg">1</td></tr>
+              <tr><td>3</td><td>somma+=i</td><td>2</td><td class="ob-cell-chg">3</td></tr>
+            </tbody>
+          </table>
+        </div>`
+      : `
+        <div class="ob-sim-table-wrap">
+          <div class="ob-sim-table-head">${isIt ? 'Variabili live' : 'Live Variables'}</div>
+          <table class="ob-sim-table">
+            <thead><tr><th>${isIt ? 'Variabile' : 'Variable'}</th><th>${isIt ? 'Tipo' : 'Type'}</th><th>${isIt ? 'Valore' : 'Value'}</th></tr></thead>
+            <tbody>
+              <tr><td>i</td><td>INT</td><td>2</td></tr>
+              <tr class="ob-row-chg"><td>somma</td><td>INT</td><td class="ob-cell-chg">3</td></tr>
+            </tbody>
+          </table>
+        </div>`;
+
+    return `${svgHtml}${tableHtml}`;
+  }
+
+  function buildArrowPreviewSvg(arrowMode, isDark, diagramStyle = 'classic') {
+    const style = diagramStyle || 'classic';
+    let bg = isDark ? '#141417' : '#f8fafc';
+    let stroke = isDark ? '#94a3b8' : '#475569';
+    let branchCol = '#3b82f6';
+    let flowCol = '#60a5fa';
+    let ovalFill = isDark ? '#0c4a6e' : '#f0f9ff';
+    let ovalStroke = '#0284c7';
+    let diaFill = isDark ? '#451a03' : '#fffbeb';
+    let diaStroke = '#d97706';
+    let rectFill = isDark ? '#1e293b' : '#eef2ff';
+    let rectStroke = '#4f46e5';
+    let textCol = isDark ? '#f1f5f9' : '#0f172a';
+    let shapeExtra = '';
+
+    if (style === 'modern') {
+      shapeExtra = 'filter="drop-shadow(0 3px 5px rgba(15,23,42,0.18))"';
+    } else if (style === 'minimal') {
+      bg = '#ffffff';
+      stroke = '#0f172a';
+      branchCol = '#0f172a';
+      flowCol = '#64748b';
+      ovalFill = diaFill = rectFill = '#ffffff';
+      ovalStroke = diaStroke = rectStroke = '#0f172a';
+      textCol = '#0f172a';
+    } else if (style === 'blueprint') {
+      bg = '#0c2340';
+      stroke = '#7dd3fc';
+      branchCol = '#38bdf8';
+      flowCol = '#bae6fd';
+      ovalFill = diaFill = rectFill = '#1e4073';
+      ovalStroke = diaStroke = rectStroke = '#7dd3fc';
+      textCol = '#e0f2fe';
+    } else if (style === 'pastel') {
+      shapeExtra = 'fill-opacity="0.72"';
+    } else if (style === 'neon') {
+      bg = '#09090b';
+      stroke = '#a855f7';
+      branchCol = '#a855f7';
+      flowCol = '#22d3ee';
+      ovalFill = diaFill = rectFill = '#18181b';
+      ovalStroke = diaStroke = rectStroke = '#22d3ee';
+      textCol = '#ecfeff';
+      shapeExtra = 'filter="drop-shadow(0 0 4px rgba(34,211,238,0.65))"';
+    }
+
     const showStraight = arrowMode === 'all';
     const showBranch = arrowMode !== 'none';
     const mStraight = showStraight ? 'marker-end="url(#ob-arr)"' : '';
@@ -2679,48 +3973,64 @@
             <path d="M0 1.5 L10 5 L0 8.5 z" fill="${stroke}"/>
           </marker>
           <marker id="ob-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-            <path d="M0 1.5 L10 5 L0 8.5 z" fill="#3b82f6"/>
+            <path d="M0 1.5 L10 5 L0 8.5 z" fill="${branchCol}"/>
           </marker>
         </defs>
         <line x1="140" y1="36" x2="140" y2="60" stroke="${stroke}" stroke-width="2" ${mStraight}/>
-        <line x1="140" y1="36" x2="140" y2="60" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
-        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="#3b82f6" stroke-width="2" ${mBranch}/>
-        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="#60a5fa" stroke-width="2" class="ob-flow-anim"/>
-        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="#3b82f6" stroke-width="2" ${mBranch}/>
-        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="#60a5fa" stroke-width="2" class="ob-flow-anim"/>
-        <rect x="98" y="10" width="84" height="26" rx="13" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <line x1="140" y1="36" x2="140" y2="60" stroke="${flowCol}" stroke-width="2" class="ob-flow-anim"/>
+        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="${branchCol}" stroke-width="2" ${mBranch}/>
+        <path d="M 185 84 L 230 84 L 230 144 L 185 144" fill="none" stroke="${flowCol}" stroke-width="2" class="ob-flow-anim"/>
+        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="${branchCol}" stroke-width="2" ${mBranch}/>
+        <path d="M 95 144 L 46 144 L 46 84 L 92 84" fill="none" stroke="${flowCol}" stroke-width="2" class="ob-flow-anim"/>
+        <rect x="98" y="10" width="84" height="26" rx="13" fill="${ovalFill}" stroke="${ovalStroke}" stroke-width="2" ${shapeExtra}/>
         <text x="140" y="27" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Inizio</text>
-        <polygon points="140,62 185,84 140,106 95,84" fill="${isDark ? '#451a03' : '#fffbeb'}" stroke="#d97706" stroke-width="2"/>
+        <polygon points="140,62 185,84 140,106 95,84" fill="${diaFill}" stroke="${diaStroke}" stroke-width="2" ${shapeExtra}/>
         <text x="140" y="88" text-anchor="middle" font-size="10.5" font-weight="700" fill="${textCol}">i &lt; 5</text>
-        <text x="205" y="77" font-size="10" font-weight="700" fill="#16a34a">V</text>
-        <rect x="95" y="130" width="90" height="28" rx="4" fill="${nodeFill}" stroke="#4f46e5" stroke-width="2"/>
+        <text x="205" y="77" font-size="10" font-weight="700" fill="${style === 'minimal' ? '#0f172a' : '#16a34a'}">V</text>
+        <rect x="95" y="130" width="90" height="28" rx="4" fill="${rectFill}" stroke="${rectStroke}" stroke-width="2" ${shapeExtra}/>
         <text x="140" y="148" text-anchor="middle" font-size="10.5" font-weight="600" fill="${textCol}">i = i + 1</text>
       </svg>`;
   }
 
-  function buildCanvasPreviewSvg(gridStyle, themeMode) {
+  function buildCanvasPreviewSvg(gridStyle, themeMode, colorblind = 'none', showMinimap = true) {
     const isDark = themeMode === 'dark' || (themeMode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
     const bg = isDark ? '#0f1014' : '#ffffff';
     const gridCol = isDark ? '#27272a' : '#cbd5e1';
     const nodeFill = isDark ? '#18181b' : '#eef2ff';
     const textCol = isDark ? '#f4f4f5' : '#1e293b';
+    const isHC = colorblind === 'high-contrast';
+    const hcStroke = isDark ? '#ffffff' : '#000000';
+    const sw = isHC ? 3 : 2;
+    const filterMap = {
+      deuteranopia: 'saturate(0.85) contrast(1.1)',
+      protanopia: 'hue-rotate(15deg) contrast(1.12)',
+      tritanopia: 'hue-rotate(-25deg) contrast(1.12)',
+    };
+    const svgFilter = filterMap[colorblind] ? `filter:${filterMap[colorblind]};` : '';
     const pat = gridStyle === 'dots'
       ? `<pattern id="ob-g" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="${gridCol}"/></pattern>`
       : gridStyle === 'squares'
         ? `<pattern id="ob-g" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M 16 0 L 0 0 0 16" fill="none" stroke="${gridCol}" stroke-width="0.9"/></pattern>`
         : '';
     return `
-      <svg class="onboarding-svg-preview" viewBox="0 0 280 190" style="background:${bg}">
+      <svg class="onboarding-svg-preview" viewBox="0 0 280 190" style="background:${bg};${svgFilter}">
         <defs>${pat}</defs>
         ${pat ? '<rect width="280" height="190" fill="url(#ob-g)"/>' : ''}
-        <line x1="140" y1="54" x2="140" y2="82" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
-        <line x1="140" y1="114" x2="140" y2="142" stroke="#3b82f6" stroke-width="2" class="ob-flow-anim"/>
-        <rect x="94" y="26" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <line x1="140" y1="54" x2="140" y2="82" stroke="${isHC ? hcStroke : '#3b82f6'}" stroke-width="${sw}" class="ob-flow-anim"/>
+        <line x1="140" y1="114" x2="140" y2="142" stroke="${isHC ? hcStroke : '#3b82f6'}" stroke-width="${sw}" class="ob-flow-anim"/>
+        <rect x="94" y="26" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="${isHC ? hcStroke : '#0284c7'}" stroke-width="${sw}"/>
         <text x="140" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Inizio</text>
-        <rect x="82" y="82" width="116" height="32" rx="5" fill="${nodeFill}" stroke="#4f46e5" stroke-width="2"/>
+        <rect x="82" y="82" width="116" height="32" rx="5" fill="${nodeFill}" stroke="${isHC ? hcStroke : '#4f46e5'}" stroke-width="${sw}"/>
         <text x="140" y="102" text-anchor="middle" font-size="11" font-weight="600" fill="${textCol}">somma = a + b</text>
-        <rect x="94" y="142" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="#0284c7" stroke-width="2"/>
+        <rect x="94" y="142" width="92" height="28" rx="14" fill="${isDark ? '#0c4a6e' : '#f0f9ff'}" stroke="${isHC ? hcStroke : '#0284c7'}" stroke-width="${sw}"/>
         <text x="140" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">Fine</text>
+        <g class="ob-minimap-preview${showMinimap ? ' visible' : ''}">
+          <rect x="212" y="134" width="58" height="46" rx="5" fill="${isDark ? '#18181b' : '#ffffff'}" stroke="${isDark ? '#3f3f46' : '#cbd5e1'}" stroke-width="1.2"/>
+          <rect x="234" y="141" width="14" height="5" rx="2" fill="#0284c7"/>
+          <rect x="231" y="151" width="20" height="6" rx="1" fill="#4f46e5"/>
+          <rect x="234" y="163" width="14" height="5" rx="2" fill="#0284c7"/>
+          <rect x="224" y="139" width="34" height="34" rx="2" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1"/>
+        </g>
       </svg>`;
   }
 
@@ -2731,61 +4041,120 @@
     const subtitle = document.getElementById('onboarding-subtitle');
     const btnPrev = document.getElementById('btn-onboarding-prev');
     const btnNext = document.getElementById('btn-onboarding-next');
+    const btnSkip = document.getElementById('btn-onboarding-skip');
     const dots = document.getElementById('onboarding-dots');
     if (!body) return;
 
-    const total = 4;
-    if (pill) pill.textContent = `Passo ${onboardingStep + 1} di ${total}`;
-    if (btnPrev) btnPrev.style.visibility = onboardingStep === 0 ? 'hidden' : 'visible';
-    if (btnNext) btnNext.textContent = onboardingStep === total - 1 ? 'Inizia a usare FlowDraw ✓' : 'Avanti →';
+    const total = ONBOARDING_TOTAL_STEPS;
+    const isIt = settings.language !== 'en';
+    const isDark = resolveTheme() === 'dark';
+
+    if (pill) {
+      pill.textContent = obT('onboarding.step_of', 'Passo {cur} di {total}')
+        .replace('{cur}', String(onboardingStep + 1))
+        .replace('{total}', String(total));
+    }
+    if (btnPrev) {
+      btnPrev.textContent = obT('onboarding.prev', '← Indietro');
+      btnPrev.style.visibility = onboardingStep === 0 ? 'hidden' : 'visible';
+    }
+    if (btnSkip) btnSkip.textContent = obT('onboarding.skip', 'Salta');
+    if (btnNext) {
+      btnNext.textContent = onboardingStep === total - 1
+        ? obT('onboarding.finish', 'Inizia a usare FlowDraw ✓')
+        : obT('onboarding.next', 'Avanti →');
+    }
     if (dots) {
-      dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="onboarding-dot${i === onboardingStep ? ' active' : ''}"></span>`).join('');
+      dots.innerHTML = Array.from({ length: total }, (_, i) => (
+        `<button type="button" class="onboarding-dot${i === onboardingStep ? ' active' : ''}" data-ob-step="${i}" aria-label="${obT('onboarding.step_of', 'Passo {cur} di {total}').replace('{cur}', String(i + 1)).replace('{total}', String(total))}"></button>`
+      )).join('');
+      dots.querySelectorAll('[data-ob-step]').forEach((d) => {
+        d.addEventListener('click', () => {
+          onboardingStep = Number(d.dataset.obStep) || 0;
+          renderOnboardingStep();
+        });
+      });
     }
 
     if (onboardingStep === 0) {
-      if (title) title.textContent = 'Cosa stai studiando?';
-      if (subtitle) subtitle.textContent = 'Adatteremo il codice generato e gli aiuti al tuo livello scolastico.';
-      const lang = settings.defaultCodeLang || 'c';
+      // STEP 1: UI Level Profile (4 cards)
+      if (title) title.textContent = obT('onboarding.s1_title', 'Chi sei e che interfaccia vuoi?');
+      if (subtitle) subtitle.textContent = obT('onboarding.s1_sub', 'Scegli il tuo livello: adatteremo subito pulsanti e strumenti.');
+      const lvl = settings.uiLevel || 'student';
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-opt-group">
+            <button type="button" class="onboarding-opt ob-opt-compact${lvl === 'beginner' ? ' active' : ''}" data-ob-level="beginner">
+              <strong>${obT('onboarding.s1_lvl_beginner', 'Primi passi (interfaccia semplice)')}</strong>
+              <span>${obT('onboarding.s1_lvl_beginner_desc', 'Solo blocchi base, velocità didattica, niente pannelli avanzati.')}</span>
+            </button>
+            <button type="button" class="onboarding-opt ob-opt-compact${lvl === 'student' ? ' active' : ''}" data-ob-level="student">
+              <strong>${obT('onboarding.s1_lvl_student', 'Studente (superiori)')}</strong>
+              <span>${obT('onboarding.s1_lvl_student_desc', 'Codice, Simulatore, Breakpoint e Tabella di Traccia attivi.')}</span>
+            </button>
+            <button type="button" class="onboarding-opt ob-opt-compact${lvl === 'advanced' ? ' active' : ''}" data-ob-level="advanced">
+              <strong>${obT('onboarding.s1_lvl_advanced', 'Avanzato / Adulto (tutto attivo)')}</strong>
+              <span>${obT('onboarding.s1_lvl_advanced_desc', 'Funzioni, Presentazione, esportazioni SVG/Mermaid e tutti gli strumenti.')}</span>
+            </button>
+            <button type="button" class="onboarding-opt ob-opt-compact${lvl === 'teacher' ? ' active' : ''}" data-ob-level="teacher">
+              <strong>${obT('onboarding.s1_lvl_teacher', 'Professore / Docente')}</strong>
+              <span>${obT('onboarding.s1_lvl_teacher_desc', 'Workspace completo + accesso rapido alla gestione Classe e verifiche.')}</span>
+            </button>
+          </div>
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">${obT('onboarding.s1_preview_cap', 'Anteprima interfaccia attiva')}</div>
+          ${buildRolePreviewSvg(lvl, isDark)}
+        </div>`;
+
+      body.querySelectorAll('[data-ob-level]').forEach((b) => {
+        b.addEventListener('click', () => {
+          applyUiLevelPreset(b.dataset.obLevel);
+          renderOnboardingStep();
+        });
+      });
+    } else if (onboardingStep === 1) {
+      // STEP 2: Language, C main style & Decimal separator
+      if (title) title.textContent = obT('onboarding.s2_title', 'Linguaggio e formato numeri');
+      if (subtitle) subtitle.textContent = obT('onboarding.s2_sub', '');
+      const allowedLangs = (schoolConfig?.active && schoolConfig.allowedLangs?.length) ? schoolConfig.allowedLangs : ALL_CODE_LANGS;
+      const lang = allowedLangs.includes(settings.defaultCodeLang) ? settings.defaultCodeLang : (allowedLangs[0] || 'c');
       const cStyle = settings.cMainStyle || 'simple';
-      const sampleCode = lang === 'python'
-        ? `a = int(input())\nb = int(input())\nsomma = a + b\nprint("Risultato:", somma)`
-        : lang === 'pseudocode'
-          ? `INIZIO\n  LEGGI a, b\n  somma ← a + b\n  SCRIVI somma\nFINE`
-          : `#include <stdio.h>\n\n${cStyle === 'void' ? 'int main(void)' : 'int main()'} {\n    int a, b, somma;\n    scanf("%d %d", &a, &b);\n    somma = a + b;\n    printf("%d\\n", somma);\n    return 0;\n}`;
+      const decSep = settings.decimalSeparator || '.';
+      const langItems = [
+        ['pseudocode', isIt ? 'Pseudocodice' : 'Pseudocode', isIt ? 'Solo logica' : 'Logic only'],
+        ['c', 'C', isIt ? 'Dev-C++ / Scuola' : 'School / C99'],
+        ['python', 'Python', isIt ? 'Moderno' : 'Modern'],
+        ['javascript', 'JavaScript', 'Web / JS'],
+      ].filter(([k]) => allowedLangs.includes(k));
 
       body.innerHTML = `
         <div class="onboarding-choices">
-          <div class="onboarding-choice-label">Linguaggio principale</div>
-          <div class="onboarding-opt-row">
-            <button type="button" class="onboarding-opt${lang === 'c' ? ' active' : ''}" data-ob-lang="c"><strong>C</strong><span>Scuola / Dev-C++</span></button>
-            <button type="button" class="onboarding-opt${lang === 'python' ? ' active' : ''}" data-ob-lang="python"><strong>Python</strong><span>Semplice e moderno</span></button>
-            <button type="button" class="onboarding-opt${lang === 'pseudocode' ? ' active' : ''}" data-ob-lang="pseudocode"><strong>Pseudo</strong><span>Solo logica</span></button>
+          <div class="onboarding-choice-label">${obT('onboarding.s2_lang_lbl', 'Linguaggio principale')}</div>
+          <div class="onboarding-opt-row cols-2">
+            ${langItems.map(([k, lbl, sub]) => `<button type="button" class="onboarding-opt${lang === k ? ' active' : ''}" data-ob-lang="${k}"><strong>${lbl}</strong><span>${sub}</span></button>`).join('')}
           </div>
           ${lang === 'c' ? `
-          <div class="onboarding-choice-label">Come scrivi il main in C?</div>
-          <div class="onboarding-opt-group">
-            <button type="button" class="onboarding-opt${cStyle === 'simple' ? ' active' : ''}" data-ob-cstyle="simple">
-              <strong>int main() — Semplice</strong>
-              <span>Senza void, identico a come si usa a scuola su Dev-C++.</span>
-            </button>
-            <button type="button" class="onboarding-opt${cStyle === 'void' ? ' active' : ''}" data-ob-cstyle="void">
-              <strong>int main(void) — Completo</strong>
-              <span>Per chi ha già studiato funzioni e parametri in C.</span>
-            </button>
+          <div class="onboarding-choice-label">${obT('onboarding.s2_cstyle_lbl', 'Stile main in C')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt${cStyle === 'simple' ? ' active' : ''}" data-ob-cstyle="simple"><strong>int main()</strong><span>${isIt ? 'Scuola / Dev-C++' : 'School / Dev-C++'}</span></button>
+            <button type="button" class="onboarding-opt${cStyle === 'void' ? ' active' : ''}" data-ob-cstyle="void"><strong>int main(void)</strong><span>Standard ANSI</span></button>
           </div>` : ''}
+          <div class="onboarding-choice-label">${obT('onboarding.s2_dec_lbl', 'Separatore decimale')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt${decSep === '.' ? ' active' : ''}" data-ob-dec="."><strong>${obT('onboarding.s2_dec_dot', 'Punto (7.5)')}</strong></button>
+            <button type="button" class="onboarding-opt${decSep === ',' ? ' active' : ''}" data-ob-dec=","><strong>${obT('onboarding.s2_dec_comma', 'Virgola (7,5)')}</strong></button>
+          </div>
         </div>
         <div class="onboarding-preview-box">
-          <div class="onboarding-preview-caption">Anteprima codice generato</div>
-          <pre class="onboarding-code-preview"></pre>
+          <div class="onboarding-preview-caption">${obT('onboarding.s2_preview_cap', 'Anteprima codice')}</div>
+          ${buildLangCodePreviewHtml(lang, cStyle, decSep)}
         </div>`;
-      body.querySelector('.onboarding-code-preview').textContent = sampleCode;
 
       body.querySelectorAll('[data-ob-lang]').forEach((b) => {
         b.addEventListener('click', () => {
           settings.defaultCodeLang = b.dataset.obLang;
-          saveSettings();
-          applyVisualSettings();
-          renderOnboardingStep();
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
         });
       });
       body.querySelectorAll('[data-ob-cstyle]').forEach((b) => {
@@ -2794,75 +4163,187 @@
           settings.codeSkeletonC = b.dataset.obCstyle === 'void'
             ? '#include <stdio.h>\n\nint main(void) {\n    \n    return 0;\n}'
             : '#include <stdio.h>\n\nint main() {\n    \n    return 0;\n}';
-          saveSettings();
-          applyVisualSettings();
-          renderOnboardingStep();
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
         });
       });
-    } else if (onboardingStep === 1) {
-      if (title) title.textContent = 'Come scrivi le variabili in Output?';
-      if (subtitle) subtitle.textContent = 'Scegli se richiamarle con un simbolo come @max oppure scriverle in modo classico.';
-      const vt = settings.varTriggerChar || '@';
-      const ioPreview = vt === 'none'
-        ? `"Somma:", somma, "Media:", media`
-        : `Somma: ${vt}somma  Media: ${vt}media`;
-      body.innerHTML = `
-        <div class="onboarding-choices">
-          <div class="onboarding-opt-group">
-            <button type="button" class="onboarding-opt${vt === '@' ? ' active' : ''}" data-ob-vartrig="@">
-              <strong>Con chiocciola @</strong>
-              <span>Scrivi Risultato: @max con autocompletamento automatico.</span>
-            </button>
-            <button type="button" class="onboarding-opt${vt === 'none' ? ' active' : ''}" data-ob-vartrig="none">
-              <strong>Classico</strong>
-              <span>Scrivi "Somma:", somma senza simboli speciali.</span>
-            </button>
-          </div>
-          <div class="onboarding-choice-label">Altri simboli disponibili</div>
-          <div class="onboarding-opt-row">
-            <button type="button" class="onboarding-opt${vt === '$' ? ' active' : ''}" data-ob-vartrig="$"><strong>$</strong><span>$max</span></button>
-            <button type="button" class="onboarding-opt${vt === '/' ? ' active' : ''}" data-ob-vartrig="/"><strong>/</strong><span>/max</span></button>
-            <button type="button" class="onboarding-opt${vt === '#' ? ' active' : ''}" data-ob-vartrig="#"><strong>#</strong><span>#max</span></button>
-          </div>
-        </div>
-        <div class="onboarding-preview-box">
-          <div class="onboarding-preview-caption">Anteprima blocco Output</div>
-          <pre class="onboarding-code-preview"></pre>
-        </div>`;
-      body.querySelector('.onboarding-code-preview').textContent = ioPreview;
-
-      body.querySelectorAll('[data-ob-vartrig]').forEach((b) => {
+      body.querySelectorAll('[data-ob-dec]').forEach((b) => {
         b.addEventListener('click', () => {
-          settings.varTriggerChar = b.dataset.obVartrig;
-          saveSettings();
-          applyVisualSettings();
-          renderOnboardingStep();
+          settings.decimalSeparator = b.dataset.obDec;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
         });
       });
     } else if (onboardingStep === 2) {
-      if (title) title.textContent = 'Come preferisci le frecce?';
-      if (subtitle) subtitle.textContent = 'Guarda l\'anteprima animata a destra per vedere subito cosa cambia.';
-      const am = settings.defaultArrowMode || 'auto';
+      // STEP 3: Advanced Blocks (+ Funzione), Code Pane, Checker & Variables
+      if (title) title.textContent = obT('onboarding.s3_title', 'Blocchi avanzati, Codice e Variabili');
+      if (subtitle) subtitle.textContent = obT('onboarding.s3_sub', '');
+      const vtools = settings.visibleTools || DEFAULT_SETTINGS.visibleTools;
+      const fnOn = vtools.functions !== false;
+      const codePaneOn = vtools.codePane !== false;
+      const cm = !codePaneOn ? 'hidden' : (settings.defaultCodeMode || 'ask');
+      const showStyle = settings.checkerShowStyleWarnings !== false;
+      const vt = settings.varTriggerChar || '@';
+
       body.innerHTML = `
         <div class="onboarding-choices">
-          <div class="onboarding-opt-group">
-            <button type="button" class="onboarding-opt${am === 'auto' ? ' active' : ''}" data-ob-arrow="auto">
-              <strong>Automatiche</strong>
-              <span>Punte solo nei bivi e nei ritorni dei cicli, pulito come sul quaderno.</span>
-            </button>
-            <button type="button" class="onboarding-opt${am === 'all' ? ' active' : ''}" data-ob-arrow="all">
-              <strong>Tutte le frecce</strong>
-              <span>Mostra la punta su ogni singolo collegamento tra blocchi.</span>
-            </button>
-            <button type="button" class="onboarding-opt${am === 'none' ? ' active' : ''}" data-ob-arrow="none">
-              <strong>Nessuna punta</strong>
-              <span>Solo linee pulite senza punte.</span>
-            </button>
+          <div class="onboarding-choice-label">${obT('onboarding.s3_fn_lbl', 'Funzioni / Sottoprogrammi (+ Funzione)')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt ob-opt-compact${fnOn ? ' active' : ''}" data-ob-fn="1"><strong>${isIt ? 'Sì, mostra' : 'Yes, show'}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${!fnOn ? ' active' : ''}" data-ob-fn="0"><strong>${isIt ? 'No, nascondi' : 'No, hide'}</strong></button>
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s3_codemode_lbl', 'Pannello Codice')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt ob-opt-compact${cm === 'hidden' ? ' active' : ''}" data-ob-codemode="hidden"><strong>${isIt ? 'Nascosto (solo flowchart)' : 'Hidden (flowchart only)'}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${cm === 'auto' ? ' active' : ''}" data-ob-codemode="auto"><strong>${obT('onboarding.s3_codemode_auto', 'Genera automaticamente')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${cm === 'practice' ? ' active' : ''}" data-ob-codemode="practice"><strong>${obT('onboarding.s3_codemode_practice', 'Scrivi tu')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${cm === 'ask' ? ' active' : ''}" data-ob-codemode="ask"><strong>${obT('onboarding.s3_codemode_ask', 'Chiedi ogni volta')}</strong></button>
+          </div>
+          ${codePaneOn ? `
+          <div class="onboarding-choice-label">${obT('onboarding.s3_checker_lbl', 'Correttore "Scrivi tu"')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt ob-opt-compact${showStyle ? ' active' : ''}" data-ob-chkstyle="1"><strong>${obT('onboarding.s3_checker_style', 'Errori + stile')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${!showStyle ? ' active' : ''}" data-ob-chkstyle="0"><strong>${obT('onboarding.s3_checker_errors', 'Solo errori')}</strong></button>
+          </div>` : ''}
+          <div class="onboarding-choice-label">${obT('onboarding.s3_vartrig_lbl', 'Prefisso variabili in Output')}</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt ob-opt-compact${vt === '@' ? ' active' : ''}" data-ob-vartrig="@"><strong>@max</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${vt === 'none' ? ' active' : ''}" data-ob-vartrig="none"><strong>${isIt ? 'Classico' : 'Classic'}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${vt === '$' ? ' active' : ''}" data-ob-vartrig="$"><strong>$max</strong></button>
           </div>
         </div>
         <div class="onboarding-preview-box">
-          <div class="onboarding-preview-caption">Anteprima dal vivo</div>
-          ${buildArrowPreviewSvg(am, resolveTheme() === 'dark')}
+          <div class="onboarding-preview-caption">${obT('onboarding.s3_preview_cap', 'Anteprima Output e Codice')}</div>
+          ${buildCodeAndVarPreviewHtml(codePaneOn, settings.defaultCodeMode || 'ask', showStyle, vt, fnOn, isDark, isIt)}
+        </div>`;
+
+      body.querySelectorAll('[data-ob-fn]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const on = b.dataset.obFn === '1';
+          if (!settings.visibleTools) settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools };
+          settings.visibleTools.functions = on;
+          settings.showSubprogramTabs = on;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-codemode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const v = b.dataset.obCodemode;
+          if (!settings.visibleTools) settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools };
+          if (v === 'hidden') {
+            settings.visibleTools.codePane = false;
+          } else {
+            settings.visibleTools.codePane = true;
+            settings.defaultCodeMode = v;
+          }
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-chkstyle]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.checkerShowStyleWarnings = b.dataset.obChkstyle === '1';
+          saveSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-vartrig]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.varTriggerChar = b.dataset.obVartrig;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+    } else if (onboardingStep === 3) {
+      // STEP 4: Simulator, Breakpoints & Trace Table
+      if (title) title.textContent = obT('onboarding.s4_title', 'Simulatore, Breakpoint e Tabella di Traccia');
+      if (subtitle) subtitle.textContent = obT('onboarding.s4_sub', '');
+      const vtools = settings.visibleTools || DEFAULT_SETTINGS.visibleTools;
+      const bpOn = vtools.breakpoints !== false;
+      const traceOn = vtools.traceTable !== false;
+      const sv = !traceOn ? 'vars_only' : (settings.simDefaultView || 'vars');
+      const spd = Number(settings.simDefaultSpeed) || 6;
+      const spdTier = spd <= 4 ? 3 : (spd >= 8 ? 9 : 6);
+
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-choice-label">${obT('onboarding.s4_bp_lbl', 'Breakpoint sui blocchi')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt${bpOn ? ' active' : ''}" data-ob-bp="1"><strong>${obT('onboarding.s4_bp_on', 'Attivi')}</strong></button>
+            <button type="button" class="onboarding-opt${!bpOn ? ' active' : ''}" data-ob-bp="0"><strong>${obT('onboarding.s4_bp_off', 'Nascosti')}</strong></button>
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s4_view_lbl', 'Vista durante l\'esecuzione')}</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt ob-opt-compact${sv === 'vars' ? ' active' : ''}" data-ob-simview="vars"><strong>${obT('onboarding.s4_view_vars', 'Variabili live')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${sv === 'trace' ? ' active' : ''}" data-ob-simview="trace"><strong>${obT('onboarding.s4_view_trace', 'Tabella di Traccia')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${sv === 'vars_only' ? ' active' : ''}" data-ob-simview="vars_only"><strong>${isIt ? 'Solo Variabili' : 'Vars only'}</strong><span>${isIt ? 'Traccia nascosta' : 'No trace tab'}</span></button>
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s4_speed_lbl', 'Velocità esecuzione')}</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${spdTier === 3 ? ' active' : ''}" data-ob-simspeed="3"><strong>${obT('onboarding.s4_speed_slow', 'Didattica')}</strong><span>3/10</span></button>
+            <button type="button" class="onboarding-opt${spdTier === 6 ? ' active' : ''}" data-ob-simspeed="6"><strong>${obT('onboarding.s4_speed_norm', 'Normale')}</strong><span>6/10</span></button>
+            <button type="button" class="onboarding-opt${spdTier === 9 ? ' active' : ''}" data-ob-simspeed="9"><strong>${obT('onboarding.s4_speed_fast', 'Veloce')}</strong><span>9/10</span></button>
+          </div>
+        </div>
+        <div class="onboarding-preview-box ob-sim-preview-box">
+          <div class="onboarding-preview-caption">${obT('onboarding.s4_preview_cap', 'Simulazione dal vivo')}</div>
+          ${buildSimPreviewHtml(bpOn, sv === 'trace' ? 'trace' : 'vars', spdTier, isDark, isIt)}
+        </div>`;
+
+      body.querySelectorAll('[data-ob-bp]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const on = b.dataset.obBp === '1';
+          if (!settings.visibleTools) settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools };
+          settings.visibleTools.breakpoints = on;
+          settings.simBreakpointsEnabled = on;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-simview]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const v = b.dataset.obSimview;
+          if (!settings.visibleTools) settings.visibleTools = { ...DEFAULT_SETTINGS.visibleTools };
+          if (v === 'vars_only') {
+            settings.visibleTools.traceTable = false;
+            settings.simDefaultView = 'vars';
+          } else {
+            settings.visibleTools.traceTable = true;
+            settings.simDefaultView = v;
+          }
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-simspeed]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.simDefaultSpeed = Number(b.dataset.obSimspeed) || 6;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+    } else if (onboardingStep === 4) {
+      // STEP 5: Flowchart Style & Arrows
+      if (title) title.textContent = obT('onboarding.s5_title', 'Stile del Flowchart e Frecce');
+      if (subtitle) subtitle.textContent = obT('onboarding.s5_sub', '');
+      const am = settings.defaultArrowMode || 'auto';
+      const ds = settings.diagramStyle || 'classic';
+      const stylesList = [
+        ['classic', isIt ? 'Classico' : 'Classic'],
+        ['modern', isIt ? 'Moderno' : 'Modern'],
+        ['minimal', isIt ? 'Minimale' : 'Minimal'],
+        ['blueprint', 'Blueprint'],
+        ['pastel', isIt ? 'Pastello' : 'Pastel'],
+        ['neon', 'Neon'],
+      ];
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-choice-label">${obT('onboarding.s5_arrow_lbl', 'Punte delle frecce')}</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${am === 'auto' ? ' active' : ''}" data-ob-arrow="auto"><strong>${isIt ? 'Auto' : 'Auto'}</strong><span>${isIt ? 'Bivi e cicli' : 'Branches'}</span></button>
+            <button type="button" class="onboarding-opt${am === 'all' ? ' active' : ''}" data-ob-arrow="all"><strong>${isIt ? 'Tutte' : 'All'}</strong><span>${isIt ? 'Ogni linea' : 'Every edge'}</span></button>
+            <button type="button" class="onboarding-opt${am === 'none' ? ' active' : ''}" data-ob-arrow="none"><strong>${isIt ? 'Nessuna' : 'None'}</strong><span>${isIt ? 'Linee pulite' : 'Clean lines'}</span></button>
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s5_style_lbl', 'Stile grafico del diagramma')}</div>
+          <div class="onboarding-opt-row">
+            ${stylesList.map(([k, lbl]) => `<button type="button" class="onboarding-opt${ds === k ? ' active' : ''}" data-ob-dstyle="${k}"><strong>${lbl}</strong></button>`).join('')}
+          </div>
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">${obT('onboarding.preview_live', 'Anteprima dal vivo')}</div>
+          ${buildArrowPreviewSvg(am, isDark, ds)}
         </div>`;
 
       body.querySelectorAll('[data-ob-arrow]').forEach((b) => {
@@ -2874,46 +4355,87 @@
           renderOnboardingStep();
         });
       });
+      body.querySelectorAll('[data-ob-dstyle]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.diagramStyle = b.dataset.obDstyle;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
     } else {
-      if (title) title.textContent = 'Scegli il tuo foglio e tema';
-      if (subtitle) subtitle.textContent = 'Potrai cambiare tutto in qualsiasi momento dalle Impostazioni.';
+      // STEP 6: Canvas, Theme, Readability & Minimap
+      if (title) title.textContent = obT('onboarding.s6_title', 'Foglio, Tema e Leggibilità');
+      if (subtitle) subtitle.textContent = obT('onboarding.s6_sub', '');
       const gs = settings.gridStyle || 'dots';
       const th = settings.theme || 'light';
+      const cb = settings.colorblind || 'none';
+      const mm = settings.showMinimap !== false;
+      const cbOpts = [
+        ['none', isIt ? 'Normale' : 'Default'],
+        ['high-contrast', isIt ? 'Alto contrasto' : 'High contrast'],
+        ['deuteranopia', 'Deuteranopia'],
+        ['protanopia', 'Protanopia'],
+        ['tritanopia', 'Tritanopia'],
+      ];
+
       body.innerHTML = `
         <div class="onboarding-choices">
-          <div class="onboarding-choice-label">Sfondo del foglio</div>
+          <div class="onboarding-choice-label">${obT('onboarding.s6_grid_lbl', 'Sfondo del foglio')}</div>
           <div class="onboarding-opt-row">
-            <button type="button" class="onboarding-opt${gs === 'dots' ? ' active' : ''}" data-ob-grid="dots"><strong>Puntini</strong></button>
-            <button type="button" class="onboarding-opt${gs === 'squares' ? ' active' : ''}" data-ob-grid="squares"><strong>Quadretti</strong></button>
-            <button type="button" class="onboarding-opt${gs === 'none' ? ' active' : ''}" data-ob-grid="none"><strong>Bianco</strong></button>
+            <button type="button" class="onboarding-opt${gs === 'dots' ? ' active' : ''}" data-ob-grid="dots"><strong>${isIt ? 'Puntini' : 'Dots'}</strong></button>
+            <button type="button" class="onboarding-opt${gs === 'squares' ? ' active' : ''}" data-ob-grid="squares"><strong>${isIt ? 'Quadretti' : 'Squares'}</strong></button>
+            <button type="button" class="onboarding-opt${gs === 'none' ? ' active' : ''}" data-ob-grid="none"><strong>${isIt ? 'Bianco' : 'Blank'}</strong></button>
           </div>
-          <div class="onboarding-choice-label">Tema dell'app</div>
+          <div class="onboarding-choice-label">${obT('onboarding.s6_theme_lbl', 'Tema dell\'app')}</div>
           <div class="onboarding-opt-row">
-            <button type="button" class="onboarding-opt${th === 'light' ? ' active' : ''}" data-ob-theme="light"><strong>Chiaro</strong></button>
-            <button type="button" class="onboarding-opt${th === 'dark' ? ' active' : ''}" data-ob-theme="dark"><strong>Scuro</strong></button>
-            <button type="button" class="onboarding-opt${th === 'system' ? ' active' : ''}" data-ob-theme="system"><strong>Sistema</strong></button>
+            <button type="button" class="onboarding-opt${th === 'light' ? ' active' : ''}" data-ob-theme="light"><strong>${isIt ? 'Chiaro' : 'Light'}</strong></button>
+            <button type="button" class="onboarding-opt${th === 'dark' ? ' active' : ''}" data-ob-theme="dark"><strong>${isIt ? 'Scuro' : 'Dark'}</strong></button>
+            <button type="button" class="onboarding-opt${th === 'system' ? ' active' : ''}" data-ob-theme="system"><strong>${isIt ? 'Sistema' : 'System'}</strong></button>
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s6_cb_lbl', 'Contrasto e daltonismo')}</div>
+          <div class="onboarding-opt-row ob-cb-grid">
+            ${cbOpts.map(([k, lbl]) => `<button type="button" class="onboarding-opt ob-opt-compact${cb === k ? ' active' : ''}" data-ob-cb="${k}"><strong>${lbl}</strong></button>`).join('')}
+          </div>
+          <div class="onboarding-choice-label">${obT('onboarding.s6_minimap_lbl', 'Minimappa di navigazione')}</div>
+          <div class="onboarding-opt-row cols-2">
+            <button type="button" class="onboarding-opt ob-opt-compact${mm ? ' active' : ''}" data-ob-minimap="1"><strong>${obT('onboarding.s6_minimap_show', 'Visibile')}</strong></button>
+            <button type="button" class="onboarding-opt ob-opt-compact${!mm ? ' active' : ''}" data-ob-minimap="0"><strong>${obT('onboarding.s6_minimap_hide', 'Nascosta')}</strong></button>
           </div>
         </div>
         <div class="onboarding-preview-box">
-          <div class="onboarding-preview-caption">Anteprima dal vivo</div>
-          ${buildCanvasPreviewSvg(gs, th)}
+          <div class="onboarding-preview-caption">${obT('onboarding.preview_live', 'Anteprima dal vivo')}</div>
+          ${buildCanvasPreviewSvg(gs, th, cb, mm)}
+          ${settings.uiLevel === 'teacher' ? `<button type="button" class="tool-btn ob-teacher-cta" id="btn-ob-open-class-final">${obT('onboarding.s1_open_class', 'Apri gestione Classe →')}</button>` : ''}
         </div>`;
+
+      body.querySelector('#btn-ob-open-class-final')?.addEventListener('click', () => {
+        closeOnboarding();
+        activeCategory = 'school';
+        openSettingsModal();
+      });
 
       body.querySelectorAll('[data-ob-grid]').forEach((b) => {
         b.addEventListener('click', () => {
           settings.gridStyle = b.dataset.obGrid;
           if (b.dataset.obGrid !== 'none') settings.lastGridStyle = b.dataset.obGrid;
-          saveSettings();
-          applyVisualSettings();
-          renderOnboardingStep();
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
         });
       });
       body.querySelectorAll('[data-ob-theme]').forEach((b) => {
         b.addEventListener('click', () => {
           settings.theme = b.dataset.obTheme;
-          saveSettings();
-          applyVisualSettings();
-          renderOnboardingStep();
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-cb]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.colorblind = b.dataset.obCb;
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
+        });
+      });
+      body.querySelectorAll('[data-ob-minimap]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.showMinimap = b.dataset.obMinimap === '1';
+          saveSettings(); applyVisualSettings(); renderOnboardingStep();
         });
       });
     }
@@ -2923,6 +4445,10 @@
     settings.onboardingDone = true;
     saveSettings();
     document.getElementById('onboarding-modal')?.classList.add('hidden');
+    if (onboardingKeyHandler) {
+      document.removeEventListener('keydown', onboardingKeyHandler);
+      onboardingKeyHandler = null;
+    }
   }
 
   function openOnboarding() {
@@ -2931,6 +4457,32 @@
     onboardingStep = 0;
     renderOnboardingStep();
     modal.classList.remove('hidden');
+
+    if (onboardingKeyHandler) {
+      document.removeEventListener('keydown', onboardingKeyHandler);
+    }
+    onboardingKeyHandler = (e) => {
+      if (modal.classList.contains('hidden')) return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeOnboarding();
+      } else if (!isEditable && e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (onboardingStep < ONBOARDING_TOTAL_STEPS - 1) {
+          onboardingStep++;
+          renderOnboardingStep();
+        }
+      } else if (!isEditable && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (onboardingStep > 0) {
+          onboardingStep--;
+          renderOnboardingStep();
+        }
+      }
+    };
+    document.addEventListener('keydown', onboardingKeyHandler);
 
     const btnPrev = document.getElementById('btn-onboarding-prev');
     const btnNext = document.getElementById('btn-onboarding-next');
@@ -2944,8 +4496,13 @@
     if (btnNext && !btnNext.dataset.bound) {
       btnNext.dataset.bound = '1';
       btnNext.addEventListener('click', () => {
-        if (onboardingStep < 3) { onboardingStep++; renderOnboardingStep(); }
-        else { closeOnboarding(); if (hooks.showToast) hooks.showToast('Preferenze salvate! Puoi rifare il questionario dalle Impostazioni.'); }
+        if (onboardingStep < ONBOARDING_TOTAL_STEPS - 1) {
+          onboardingStep++;
+          renderOnboardingStep();
+        } else {
+          closeOnboarding();
+          if (hooks.showToast) hooks.showToast(obT('onboarding.saved_toast', 'Preferenze salvate! Puoi rifare il questionario dalle Impostazioni.'));
+        }
       });
     }
     if (btnSkip && !btnSkip.dataset.bound) {
@@ -3079,9 +4636,21 @@
     applySchoolPolicy,
     encodeSchoolCode,
     decodeSchoolCode,
+    hashPinPBKDF2,
+    verifyPinPBKDF2,
+    buildZipArchive,
+    submitExamToCloud,
+    restoreTeacherSession,
+    ensureFirebaseAuth,
+    fbUrl,
+    renderQrSvg: (text, size = 160) => (QR && QR.toSvg ? QR.toSvg(text, size) : ''),
     openNotesBinder,
     openShareModal,
     openOnboarding,
+    applyUiLevelPreset,
+    applyRolePreset,
+    isToolEnabled,
+    isToolBlockedBySchool,
     applyVisualSettings,
     checkForUpdates,
     APP_VERSION,

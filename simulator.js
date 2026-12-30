@@ -138,7 +138,7 @@
   }
 
   // --- Safe Recursive-Descent Expression Evaluator ---
-  function evalExpression(exprStr, env, symMap) {
+  function evalExpression(exprStr, env, symMap, rtCtx = null) {
     const tokens = tokenize(exprStr);
     let pos = 0;
 
@@ -287,6 +287,9 @@
 
     function callStdFunc(name, args) {
       const fn = name.toLowerCase();
+      if (rtCtx && rtCtx.subprograms && rtCtx.subprograms.has(fn)) {
+        return rtCtx.execSubprogram(rtCtx.subprograms.get(fn), args);
+      }
       // Safe non-throwing numeric projection so string functions (lower, upper, strlen, strcmp, etc.) never fail!
       const nums = args.map((a) => {
         if (typeof a === 'number') return a;
@@ -660,12 +663,14 @@
 
         // Array / 2D Matrix indexing (supports v[i] and matrice[i][j])
         let curVal = env[key];
+        const accessedIndices = [];
         while (peek().type === 'PUNC' && peek().value === '[') {
           consume();
           const idxRaw = parseOr();
           expect('PUNC', ']');
           if (typeof curVal === 'string') {
             const idx = Math.trunc(toNum(idxRaw));
+            accessedIndices.push(idx);
             curVal = (idx >= 0 && idx < curVal.length) ? curVal[idx] : '';
             continue;
           }
@@ -676,7 +681,11 @@
           if (idx < 0 || idx >= curVal.length) {
             throw new Error(`Indice fuori dai limiti: ${key}[${idx}] (dimensione ${curVal.length}).`);
           }
+          accessedIndices.push(idx);
           curVal = curVal[idx];
+        }
+        if (accessedIndices.length > 0) {
+          rtCtx?.onArrayAccess?.(key, accessedIndices, 'read');
         }
 
         return curVal;
@@ -722,7 +731,7 @@
     }
   }
 
-  function resolveTarget(targetStr, env, symMap) {
+  function resolveTarget(targetStr, env, symMap, rtCtx = null) {
     // 2D Matrix indexing: matrice[i][j]
     const matMatch = targetStr.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([^\]]+)\s*\]\s*\[\s*([^\]]+)\s*\]$/);
     if (matMatch) {
@@ -732,8 +741,8 @@
       if (sym && sym.isConst) throw new Error(`Impossibile modificare la costante "${key}".`);
       const mat = env[key];
       if (!Array.isArray(mat)) throw new Error(`"${key}" non è una matrice.`);
-      const rIdx = Math.trunc(Number(evalExpression(matMatch[2], env, symMap)));
-      const cIdx = Math.trunc(Number(evalExpression(matMatch[3], env, symMap)));
+      const rIdx = Math.trunc(Number(evalExpression(matMatch[2], env, symMap, rtCtx)));
+      const cIdx = Math.trunc(Number(evalExpression(matMatch[3], env, symMap, rtCtx)));
       if (Number.isNaN(rIdx) || rIdx < 0 || rIdx >= mat.length || !Array.isArray(mat[rIdx]) || Number.isNaN(cIdx) || cIdx < 0 || cIdx >= mat[rIdx].length) {
         throw new Error(`Indice matrice fuori dai limiti: ${key}[${rIdx}][${cIdx}].`);
       }
@@ -741,8 +750,14 @@
         key,
         display: `${key}[${rIdx}][${cIdx}]`,
         type: sym ? sym.type : 'INT',
-        get: () => mat[rIdx][cIdx],
-        set: (v) => { mat[rIdx][cIdx] = coerceToType(v, sym ? sym.type : 'INT'); },
+        get: () => {
+          rtCtx?.onArrayAccess?.(key, [rIdx, cIdx], 'read');
+          return mat[rIdx][cIdx];
+        },
+        set: (v) => {
+          mat[rIdx][cIdx] = coerceToType(v, sym ? sym.type : 'INT');
+          rtCtx?.onArrayAccess?.(key, [rIdx, cIdx], 'write');
+        },
       };
     }
 
@@ -754,18 +769,22 @@
       const key = sym ? sym.name : rawName;
       if (sym && sym.isConst) throw new Error(`Impossibile modificare la costante "${key}".`);
       const arr = env[key];
-      const idx = Math.trunc(Number(evalExpression(arrMatch[2], env, symMap)));
+      const idx = Math.trunc(Number(evalExpression(arrMatch[2], env, symMap, rtCtx)));
       if (typeof arr === 'string') {
         return {
           key,
           display: `${key}[${idx}]`,
           type: 'CHAR',
-          get: () => arr[idx] || '',
+          get: () => {
+            rtCtx?.onArrayAccess?.(key, [idx], 'read');
+            return arr[idx] || '';
+          },
           set: (v) => {
             const ch = String(v || '')[0] || '';
             if (idx >= 0 && idx < env[key].length) {
               env[key] = env[key].slice(0, idx) + ch + env[key].slice(idx + 1);
             }
+            rtCtx?.onArrayAccess?.(key, [idx], 'write');
           },
         };
       }
@@ -777,8 +796,14 @@
         key,
         display: `${key}[${idx}]`,
         type: sym ? sym.type : 'INT',
-        get: () => arr[idx],
-        set: (v) => { arr[idx] = coerceToType(v, sym ? sym.type : 'INT'); },
+        get: () => {
+          rtCtx?.onArrayAccess?.(key, [idx], 'read');
+          return arr[idx];
+        },
+        set: (v) => {
+          arr[idx] = coerceToType(v, sym ? sym.type : 'INT');
+          rtCtx?.onArrayAccess?.(key, [idx], 'write');
+        },
       };
     }
 
@@ -805,7 +830,7 @@
     };
   }
 
-  function execStatement(rawStmt, env, symMap) {
+  function execStatement(rawStmt, env, symMap, rtCtx = null) {
     const s = rawStmt.trim();
     if (!s) return null;
 
@@ -813,7 +838,7 @@
     let m = s.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)\s*\+\+$/);
     if (!m) m = s.match(/^\+\+\s*([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)$/);
     if (m) {
-      const t = resolveTarget(m[1], env, symMap);
+      const t = resolveTarget(m[1], env, symMap, rtCtx);
       t.set(Number(t.get()) + 1);
       return t.key;
     }
@@ -821,7 +846,7 @@
     m = s.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)\s*--$/);
     if (!m) m = s.match(/^--\s*([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)$/);
     if (m) {
-      const t = resolveTarget(m[1], env, symMap);
+      const t = resolveTarget(m[1], env, symMap, rtCtx);
       t.set(Number(t.get()) - 1);
       return t.key;
     }
@@ -830,9 +855,9 @@
     const assignMatch = s.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)\s*([+\-*/%]?=)\s*(.+)$/);
     if (assignMatch) {
       try {
-        const t = resolveTarget(assignMatch[1], env, symMap);
+        const t = resolveTarget(assignMatch[1], env, symMap, rtCtx);
         const op = assignMatch[2];
-        const rhsVal = evalExpression(assignMatch[3], env, symMap);
+        const rhsVal = evalExpression(assignMatch[3], env, symMap, rtCtx);
         if (op === '=') {
           t.set(rhsVal);
         } else {
@@ -861,7 +886,7 @@
 
     // Fallback: evaluate standalone expression safely
     try {
-      evalExpression(s, env, symMap);
+      evalExpression(s, env, symMap, rtCtx);
     } catch (err) {
       if (/Divisione per zero|Modulo per zero|Radice quadrata|Logaritmo|Asserzione fallita/.test(err.message || '')) {
         throw err;
@@ -877,7 +902,21 @@
 
     function emitBlock(stmts) {
       for (const s of stmts) {
-        if (s.kind === 'stmt') {
+        if (s.kind === 'break' && loopStack.length > 0) {
+          const top = loopStack[loopStack.length - 1];
+          const brkIdx = ops.length;
+          ops.push({ op: 'JUMP', targetPc: -1, nodeId: s.nodeId });
+          top.breaks.push(brkIdx);
+        } else if (s.kind === 'continue' && loopStack.length > 0) {
+          const top = loopStack[loopStack.length - 1];
+          const cntIdx = ops.length;
+          ops.push({ op: 'JUMP', targetPc: -1, nodeId: s.nodeId });
+          top.continues.push(cntIdx);
+        } else if (s.kind === 'return') {
+          ops.push({ op: 'RETURN', expr: s.expr || '', nodeId: s.nodeId });
+        } else if (s.kind === 'call') {
+          ops.push({ op: 'STMT', raw: s.raw, nodeId: s.nodeId });
+        } else if (s.kind === 'stmt') {
           const trimmed = String(s.raw || '').trim();
           if (trimmed === 'break' && loopStack.length > 0) {
             const top = loopStack[loopStack.length - 1];
@@ -981,6 +1020,62 @@
     const ir = compiled.ir;
     const ops = compileIRToVM(ir);
     const decimalSeparator = opts.decimalSeparator || '.';
+    const subprogramsMap = new Map();
+    for (const sp of ir.subprograms || []) {
+      subprogramsMap.set(sp.name.toLowerCase(), sp);
+    }
+    let subCallDepth = 0;
+    const rtCtx = {
+      subprograms: subprogramsMap,
+      onArrayAccess: null,
+      execSubprogram(sp, args) {
+        if (++subCallDepth > 64) { subCallDepth--; throw new Error(`Ricorsione troppo profonda in "${sp.name}" (max 64).`); }
+        try {
+          const subOps = compileIRToVM(sp.ir);
+          const subEnv = {};
+          for (const s of sp.ir.symList) {
+            if (s.isConst && s.constVal !== null) subEnv[s.name] = coerceToType(evalExpression(s.constVal, subEnv, sp.ir.symMap, rtCtx), s.type);
+            else if (s.isArray) subEnv[s.name] = new Array(Math.max(1, Math.min(200, Number(s.size) || 10))).fill(0);
+            else subEnv[s.name] = s.type === 'BOOL' ? false : (s.type === 'CHAR' || s.type === 'STRING' ? '' : 0);
+          }
+          (sp.params || []).forEach((p, idx) => {
+            const sym = sp.ir.symMap.get(p.name.toLowerCase());
+            const key = sym ? sym.name : p.name;
+            subEnv[key] = coerceToType(args[idx] !== undefined ? args[idx] : 0, p.type || (sym ? sym.type : 'INT'));
+          });
+          let spc = 0;
+          let guard = 0;
+          while (spc < subOps.length && guard++ < 4000) {
+            const si = subOps[spc];
+            if (si.op === 'JUMP') { spc = si.targetPc; continue; }
+            if (si.op === 'START') { spc++; continue; }
+            if (si.op === 'END') break;
+            if (si.op === 'RETURN') {
+              return si.expr ? coerceToType(evalExpression(si.expr, subEnv, sp.ir.symMap, rtCtx), sp.returnType || 'INT') : 0;
+            }
+            if (si.op === 'STMT') {
+              execStatement(si.raw, subEnv, sp.ir.symMap, rtCtx);
+              spc++;
+            } else if (si.op === 'BRANCH') {
+              const bRes = Boolean(evalExpression(si.cond, subEnv, sp.ir.symMap, rtCtx));
+              spc = bRes ? si.truePc : si.falsePc;
+            } else if (si.op === 'OUTPUT') {
+              const parts = si.items.map((it) => formatValue(evalExpression(it.expr, subEnv, sp.ir.symMap, rtCtx), it.type));
+              consoleLog.push({ kind: 'out', text: parts.join(' ') });
+              spc++;
+            } else {
+              spc++;
+            }
+          }
+          if (sp.returnExpr && sp.returnType !== 'VOID') {
+            return coerceToType(evalExpression(sp.returnExpr, subEnv, sp.ir.symMap, rtCtx), sp.returnType);
+          }
+          return 0;
+        } finally {
+          subCallDepth--;
+        }
+      },
+    };
 
     // Initialize memory environment
     const env = {};
@@ -1020,8 +1115,71 @@
     let lastNodeId = ir.startNodeId;
     let lastChangedVar = null;
     let lastBranchResult = null; // { nodeId, result: true|false }
+    let activeArrayAccess = null; // { name, indices: [i]|[r,c], mode: 'read'|'write' }
     let errorMsg = null;
     const consoleLog = []; // [{ kind: 'out'|'in'|'sys'|'err', text }]
+    const traceRows = [];  // [{ step, nodeId, blockText, condResult, vars, changedVars }]
+    const historyStack = [];
+    const MAX_HISTORY_SNAPSHOTS = 1000;
+    const nodeTextMap = new Map((Array.isArray(doc.nodes) ? doc.nodes : []).map((n) => [n.id, String(n.text || n.type || '').trim()]));
+
+    rtCtx.onArrayAccess = (name, indices, mode) => {
+      activeArrayAccess = { name, indices: indices.slice(), mode };
+    };
+
+    function cloneEnvSnapshot() {
+      const copy = {};
+      for (const k of Object.keys(env)) {
+        const v = env[k];
+        copy[k] = Array.isArray(v) ? v.map((row) => (Array.isArray(row) ? row.slice() : row)) : v;
+      }
+      return copy;
+    }
+
+    function pushStepSnapshot() {
+      if (historyStack.length >= MAX_HISTORY_SNAPSHOTS) historyStack.shift();
+      historyStack.push({
+        pc,
+        stepsExecuted,
+        status,
+        pendingInput: pendingInput ? { ...pendingInput } : null,
+        lastNodeId,
+        lastChangedVar,
+        lastBranchResult: lastBranchResult ? { ...lastBranchResult } : null,
+        activeArrayAccess: activeArrayAccess ? { ...activeArrayAccess, indices: activeArrayAccess.indices.slice() } : null,
+        errorMsg,
+        env: cloneEnvSnapshot(),
+        initialized: Array.from(initialized),
+        consoleLogLen: consoleLog.length,
+        traceLen: traceRows.length,
+      });
+    }
+
+    function recordTraceRow(nodeId, condRes, changedVarName) {
+      const vars = {};
+      for (const s of ir.symList) {
+        if (!initialized.has(s.name)) { vars[s.name] = '—'; continue; }
+        const raw = env[s.name];
+        vars[s.name] = Array.isArray(raw)
+          ? `[${raw.map((v) => (Array.isArray(v) ? `[${v.map((c) => formatValue(c, s.type)).join(',')}]` : formatValue(v, s.type))).join(', ')}]`
+          : formatValue(raw, s.type);
+      }
+      const prevRow = traceRows[traceRows.length - 1];
+      const changedVars = [];
+      for (const s of ir.symList) {
+        if (changedVarName === s.name || (prevRow && prevRow.vars[s.name] !== vars[s.name])) {
+          changedVars.push(s.name);
+        }
+      }
+      traceRows.push({
+        step: stepsExecuted,
+        nodeId: nodeId || null,
+        blockText: nodeTextMap.get(nodeId) || '',
+        condResult: condRes === null || condRes === undefined ? '' : (condRes ? 'Vero' : 'Falso'),
+        vars,
+        changedVars,
+      });
+    }
 
     function formatValue(val, type) {
       if (typeof val === 'boolean') return val ? 'true' : 'false';
@@ -1073,11 +1231,49 @@
         lastNodeId,
         lastChangedVar,
         lastBranchResult,
+        activeArrayAccess,
         pendingInput,
         errorMsg,
+        canStepBack: historyStack.length > 0,
         consoleLog: consoleLog.slice(),
+        traceRows: traceRows.slice(),
         watch,
       };
+    }
+
+    function stepBack() {
+      if (historyStack.length === 0) return getState();
+      const snap = historyStack.pop();
+      pc = snap.pc;
+      stepsExecuted = snap.stepsExecuted;
+      status = snap.status;
+      pendingInput = snap.pendingInput;
+      lastNodeId = snap.lastNodeId;
+      lastChangedVar = snap.lastChangedVar;
+      lastBranchResult = snap.lastBranchResult;
+      activeArrayAccess = snap.activeArrayAccess;
+      errorMsg = snap.errorMsg;
+      for (const k of Object.keys(env)) delete env[k];
+      for (const k of Object.keys(snap.env)) {
+        const v = snap.env[k];
+        env[k] = Array.isArray(v) ? v.map((row) => (Array.isArray(row) ? row.slice() : row)) : v;
+      }
+      initialized.clear();
+      snap.initialized.forEach((n) => initialized.add(n));
+      consoleLog.length = snap.consoleLogLen;
+      traceRows.length = snap.traceLen;
+      return getState();
+    }
+
+    function exportTraceCSV() {
+      const varNames = ir.symList.map((s) => s.name);
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = ['Passo', 'Blocco', 'Condizione', ...varNames].map(esc).join(',');
+      const lines = [header];
+      for (const row of traceRows) {
+        lines.push([row.step, row.blockText, row.condResult, ...varNames.map((vn) => row.vars[vn] ?? '—')].map(esc).join(','));
+      }
+      return lines.join('\n') + '\n';
     }
 
     function step() {
@@ -1090,22 +1286,26 @@
         return getState();
       }
 
-      if (++stepsExecuted > MAX_STEPS_GUARD) {
+      if (stepsExecuted + 1 > MAX_STEPS_GUARD) {
         status = 'error';
         errorMsg = `Superato il limite di ${MAX_STEPS_GUARD} passi: probabile ciclo infinito!`;
         consoleLog.push({ kind: 'err', text: errorMsg });
         return getState();
       }
 
+      pushStepSnapshot();
+      stepsExecuted++;
       const inst = ops[pc];
       lastNodeId = inst.nodeId || lastNodeId;
       lastChangedVar = null;
       lastBranchResult = null;
+      activeArrayAccess = null;
 
       try {
         if (inst.op === 'START') {
           status = 'running';
           consoleLog.push({ kind: 'sys', text: '▶ Avvio esecuzione...' });
+          recordTraceRow(inst.nodeId, null, null);
           pc++;
           skipJumps();
           return getState();
@@ -1114,17 +1314,19 @@
         if (inst.op === 'END') {
           status = 'finished';
           consoleLog.push({ kind: 'sys', text: '■ Esecuzione terminata.' });
+          recordTraceRow(inst.nodeId, null, null);
           pc++;
           return getState();
         }
 
         if (inst.op === 'STMT') {
           status = 'running';
-          const changed = execStatement(inst.raw, env, ir.symMap);
+          const changed = execStatement(inst.raw, env, ir.symMap, rtCtx);
           if (changed) {
             initialized.add(changed);
             lastChangedVar = changed;
           }
+          recordTraceRow(inst.nodeId, null, changed);
           pc++;
           skipJumps();
           return getState();
@@ -1134,12 +1336,13 @@
           status = 'running';
           let res = false;
           try {
-            res = Boolean(evalExpression(inst.cond, env, ir.symMap));
+            res = Boolean(evalExpression(inst.cond, env, ir.symMap, rtCtx));
           } catch (err) {
             if (/Divisione per zero|Modulo per zero|Radice quadrata|Logaritmo/.test(err.message || '')) throw err;
             res = false;
           }
           lastBranchResult = { nodeId: inst.nodeId, result: res, cond: inst.cond };
+          recordTraceRow(inst.nodeId, res, null);
           pc = res ? inst.truePc : inst.falsePc;
           skipJumps();
           return getState();
@@ -1149,20 +1352,21 @@
           status = 'running';
           const parts = inst.items.map((it) => {
             try {
-              const v = evalExpression(it.expr, env, ir.symMap);
+              const v = evalExpression(it.expr, env, ir.symMap, rtCtx);
               return formatValue(v, it.type);
             } catch (_) {
               return String(it.expr || '').replace(/^["']|["']$/g, '');
             }
           });
           consoleLog.push({ kind: 'out', text: parts.join(' ') });
+          recordTraceRow(inst.nodeId, null, null);
           pc++;
           skipJumps();
           return getState();
         }
 
         if (inst.op === 'INPUT') {
-          const targetObj = resolveTarget(inst.target, env, ir.symMap);
+          const targetObj = resolveTarget(inst.target, env, ir.symMap, rtCtx);
           status = 'waiting-input';
           pendingInput = {
             target: targetObj.display,
@@ -1189,17 +1393,21 @@
       const targetInfo = pendingInput;
 
       try {
-        const targetObj = resolveTarget(targetInfo.rawTarget, env, ir.symMap);
+        pushStepSnapshot();
+        activeArrayAccess = null;
+        const targetObj = resolveTarget(targetInfo.rawTarget, env, ir.symMap, rtCtx);
         let parsed = str;
         if (targetObj.type === 'INT') {
           const norm = str.replace(',', '.');
           if (norm === '' || Number.isNaN(Number(norm))) {
+            historyStack.pop();
             throw new Error(`Inserisci un numero intero valido per "${targetObj.display}".`);
           }
           parsed = Math.trunc(Number(norm));
         } else if (targetObj.type === 'FLOAT') {
           const norm = str.replace(',', '.');
           if (norm === '' || Number.isNaN(Number(norm))) {
+            historyStack.pop();
             throw new Error(`Inserisci un numero decimale valido per "${targetObj.display}".`);
           }
           parsed = Number(norm);
@@ -1212,6 +1420,7 @@
         initialized.add(targetObj.key);
         lastChangedVar = targetObj.key;
         consoleLog.push({ kind: 'in', text: `${targetObj.display} ← ${formatValue(parsed, targetObj.type)}` });
+        recordTraceRow(targetInfo.nodeId, null, targetObj.key);
         pendingInput = null;
         status = 'running';
         pc++;
@@ -1227,8 +1436,11 @@
       ir,
       ops,
       step,
+      stepBack,
+      canStepBack: () => historyStack.length > 0,
       submitInput,
       getState,
+      exportTraceCSV,
     };
   }
 

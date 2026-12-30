@@ -28,6 +28,13 @@
   let altPeekActive = false;
   let receivedInitialDoc = false;
   let needDocRetryTimer = null;
+  let lamportClock = 0;
+  let lastSyncedDoc = null;
+  let offlineOpQueue = [];
+  const seenNonces = new Map(); // nonce -> ts (anti-replay window)
+  let lanServerState = { running: false, ip: '', port: 0, url: '' };
+  let reconnectTimer = null;
+  let reconnectAttempts = 0;
 
   const peers = new Map();
   let rafId = null;
@@ -296,11 +303,145 @@
   }
 
   // =========================================================================
+  // Cryptographic HMAC-SHA256 Signing & Anti-Replay Verification (Zero plaintext key!)
+  // =========================================================================
+  const REPLAY_WINDOW_MS = 120_000;
+
+  async function importHmacKey(secretStr) {
+    if (!crypto?.subtle) return null;
+    const raw = new TextEncoder().encode(String(secretStr || ''));
+    return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  }
+
+  function bytesToHex(buf) {
+    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function constantTimeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
+
+  function canonicalSignInput(msg) {
+    const clean = { t: msg.t, id: msg.id || '', clock: msg.clock || 0, ts: msg.ts, nonce: msg.nonce };
+    if (msg.ops !== undefined) clean.ops = msg.ops;
+    if (msg.doc !== undefined) clean.doc = msg.doc;
+    return JSON.stringify(clean);
+  }
+
+  async function signCollabMessage(msg, secretKey) {
+    const out = { ...msg, ts: Date.now(), nonce: randomId(12) };
+    delete out.k; // NEVER transmit editorKey in plaintext!
+    if (secretKey && crypto?.subtle) {
+      const macKey = await importHmacKey(secretKey);
+      const sigBuf = await crypto.subtle.sign('HMAC', macKey, new TextEncoder().encode(canonicalSignInput(out)));
+      out.sig = bytesToHex(sigBuf);
+      out.vh = (await sha256Hex(secretKey)).slice(0, 16);
+    }
+    return out;
+  }
+
+  function pruneSeenNonces(now) {
+    for (const [n, ts] of seenNonces.entries()) {
+      if (now - ts > REPLAY_WINDOW_MS * 2) seenNonces.delete(n);
+    }
+  }
+
+  async function verifyCollabMessage(msg, expectedSecretKey, expectedVerifyHash, nonceStore = seenNonces) {
+    if (!msg || typeof msg !== 'object') return false;
+    if (msg.k !== undefined) return false; // Reject legacy plaintext-key messages
+    if (!msg.sig || !msg.nonce || typeof msg.ts !== 'number') return false;
+    const now = Date.now();
+    if (Math.abs(now - msg.ts) > REPLAY_WINDOW_MS) return false;
+    pruneSeenNonces(now);
+    if (nonceStore.has(msg.nonce)) return false;
+
+    if (expectedSecretKey && crypto?.subtle) {
+      const macKey = await importHmacKey(expectedSecretKey);
+      const sigBuf = await crypto.subtle.sign('HMAC', macKey, new TextEncoder().encode(canonicalSignInput(msg)));
+      const expectedHex = bytesToHex(sigBuf);
+      if (!constantTimeEqual(expectedHex, String(msg.sig))) return false;
+      nonceStore.set(msg.nonce, now);
+      return true;
+    }
+    if (expectedVerifyHash) {
+      if (!constantTimeEqual(String(msg.vh || ''), String(expectedVerifyHash))) return false;
+      nonceStore.set(msg.nonce, now);
+      return true;
+    }
+    nonceStore.set(msg.nonce, now);
+    return true;
+  }
+
+  // =========================================================================
+  // Granular Op-Sync Diff Engine (Lamport Clock + Offline Queue)
+  // =========================================================================
+  function computeDocOps(prevDoc, nextDoc, clock) {
+    const ops = [];
+    if (!prevDoc || !nextDoc) return ops;
+    const pNodes = Array.isArray(prevDoc.nodes) ? prevDoc.nodes : [];
+    const nNodes = Array.isArray(nextDoc.nodes) ? nextDoc.nodes : [];
+    const pEdges = Array.isArray(prevDoc.edges) ? prevDoc.edges : [];
+    const nEdges = Array.isArray(nextDoc.edges) ? nextDoc.edges : [];
+
+    if (prevDoc.title !== nextDoc.title || prevDoc.problemText !== nextDoc.problemText || prevDoc.arrowMode !== nextDoc.arrowMode) {
+      ops.push({
+        op: 'meta:update',
+        clock,
+        patch: { title: nextDoc.title, problemText: nextDoc.problemText || '', arrowMode: nextDoc.arrowMode || 'auto' },
+      });
+    }
+
+    const pNodeMap = new Map(pNodes.map((n) => [n.id, n]));
+    const nNodeMap = new Map(nNodes.map((n) => [n.id, n]));
+    for (const [id, n] of nNodeMap.entries()) {
+      const prev = pNodeMap.get(id);
+      if (!prev) {
+        ops.push({ op: 'node:add', id, node: n, clock });
+      } else if (JSON.stringify(prev) !== JSON.stringify(n)) {
+        ops.push({ op: n.type === 'vartable' ? 'vartable:update' : 'node:update', id, node: n, clock });
+      }
+    }
+    for (const id of pNodeMap.keys()) {
+      if (!nNodeMap.has(id)) ops.push({ op: 'node:delete', id, clock });
+    }
+
+    const pEdgeMap = new Map(pEdges.map((e) => [e.id, e]));
+    const nEdgeMap = new Map(nEdges.map((e) => [e.id, e]));
+    for (const [id, e] of nEdgeMap.entries()) {
+      const prev = pEdgeMap.get(id);
+      if (!prev) {
+        ops.push({ op: 'edge:add', id, edge: e, clock });
+      } else if (JSON.stringify(prev) !== JSON.stringify(e)) {
+        ops.push({ op: 'edge:update', id, edge: e, clock });
+      }
+    }
+    for (const id of pEdgeMap.keys()) {
+      if (!nEdgeMap.has(id)) ops.push({ op: 'edge:delete', id, clock });
+    }
+    return ops;
+  }
+
+  // =========================================================================
   // Invite Code Parsing & Room Lifecycle
   // =========================================================================
   function parseInviteString(raw) {
     const s = String(raw || '').trim();
     if (!s) return null;
+
+    // LAN invite: FD:LAN:<ip>:<port>:<room>:<editorKey>
+    const lanM = s.match(/^FD:LAN:([^:]+):(\d+):([A-Za-z0-9_-]+)(?::([A-Za-z0-9_-]+))?$/i);
+    if (lanM) {
+      return {
+        lanWsBase: `ws://${lanM[1]}:${lanM[2]}`,
+        roomId: lanM[3],
+        editorKey: lanM[4] || null,
+        verifyHash: null,
+        isCreator: false,
+      };
+    }
 
     // Short desktop code: FD:E:<room>:<editorKey> or FD:V:<room>:<verifyHash>
     const m = s.match(/^FD:(E|V):([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)$/i);
@@ -338,7 +479,7 @@
 
   async function joinRoom(opts = {}) {
     if (window.FlowSettings?.isSchoolBlocked?.('collab')) {
-      showToast('Collaborazione disattivata dalla Modalità Scuola');
+      hooks?.showToast?.('Collaborazione disattivata dalla Modalità Scuola');
       return;
     }
     leaveRoom(true);
@@ -355,7 +496,7 @@
     peers.clear();
     followingPeerId = null;
 
-    const wsBase = await tryDetectLocalWs();
+    const wsBase = opts.lanWsBase || (await tryDetectLocalWs());
     if (wsBase) {
       role = editorKey || isCreator ? 'editor' : 'viewer';
       transport = createDirectWsTransport(
@@ -364,8 +505,17 @@
         editorKey || '',
         getDisplayName(),
         handleDirectMessage,
-        () => updatePresenceUI(),
-        (msg) => { if (active) { hooks?.showToast(msg); leaveRoom(true); } }
+        () => {
+          reconnectAttempts = 0;
+          flushOfflineQueue();
+          updatePresenceUI();
+        },
+        (msg) => {
+          if (active) {
+            hooks?.showToast?.(msg);
+            scheduleReconnect(opts);
+          }
+        }
       );
     } else {
       selfId = `c_${randomId(8)}`;
@@ -377,6 +527,7 @@
         `flowdraw/v1/${roomId}`,
         handleCloudMessage,
         () => {
+          reconnectAttempts = 0;
           receivedInitialDoc = isCreator;
           const sendHello = () => {
             if (!active || !transport) return;
@@ -390,6 +541,7 @@
             });
           };
           sendHello();
+          flushOfflineQueue();
           if (!isCreator) {
             let tries = 0;
             clearInterval(needDocRetryTimer);
@@ -404,9 +556,14 @@
           }
           if (isCreator && hooks?.getCompactDoc) setTimeout(() => broadcastDocNow(), 250);
           updatePresenceUI();
-          hooks?.showToast(role === 'viewer' ? 'Solo lettura' : 'Sessione attiva');
+          hooks?.showToast?.(role === 'viewer' ? 'Solo lettura' : 'Sessione attiva');
         },
-        (msg) => { if (active) { hooks?.showToast(msg); leaveRoom(true); } }
+        (msg) => {
+          if (active) {
+            hooks?.showToast?.(msg);
+            scheduleReconnect(opts);
+          }
+        }
       );
     }
 
@@ -415,7 +572,28 @@
     updatePresenceUI();
   }
 
+  function scheduleReconnect(lastOpts) {
+    if (!active || reconnectAttempts >= 5) return;
+    clearTimeout(reconnectTimer);
+    const delay = Math.min(8000, 800 * Math.pow(2, reconnectAttempts++));
+    reconnectTimer = setTimeout(() => {
+      if (active) joinRoom({ ...lastOpts, roomId, editorKey, verifyHash });
+    }, delay);
+  }
+
+  async function flushOfflineQueue() {
+    if (!active || !transport || !offlineOpQueue.length || role !== 'editor') return;
+    const queued = offlineOpQueue.splice(0, offlineOpQueue.length);
+    const payload = await signCollabMessage({ t: 'ops', id: selfId, clock: ++lamportClock, ops: queued }, editorKey);
+    transport.send(payload);
+  }
+
   function leaveRoom(silent = false) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    reconnectAttempts = 0;
+    lastSyncedDoc = null;
+    offlineOpQueue = [];
     if (transport) {
       if (transport.kind === 'cloud' && selfId) {
         try { transport.send({ t: 'leave', id: selfId }); } catch (_) {}
@@ -605,15 +783,35 @@
         updatePresenceUI();
         break;
       case 'doc': {
-        if (verifyHash) {
-          if (!msg.k) return;
-          const h = (await sha256Hex(String(msg.k))).slice(0, 16);
-          if (h !== verifyHash) return;
+        if (verifyHash || editorKey) {
+          const okSig = await verifyCollabMessage(msg, editorKey, verifyHash);
+          if (!okSig) return;
         }
         if (msg.doc && hooks?.applyRemoteDoc) {
           receivedInitialDoc = true;
+          lamportClock = Math.max(lamportClock, Number(msg.clock) || 0) + 1;
           applyingRemote = true;
-          try { hooks.applyRemoteDoc(msg.doc); } finally { applyingRemote = false; }
+          try {
+            hooks.applyRemoteDoc(msg.doc);
+            lastSyncedDoc = hooks?.getCompactDoc ? JSON.parse(JSON.stringify(hooks.getCompactDoc())) : null;
+          } finally { applyingRemote = false; }
+          renderRemoteSelections();
+        }
+        break;
+      }
+      case 'ops': {
+        if (verifyHash || editorKey) {
+          const okSig = await verifyCollabMessage(msg, editorKey, verifyHash);
+          if (!okSig) return;
+        }
+        if (Array.isArray(msg.ops) && hooks?.applyRemoteOp) {
+          receivedInitialDoc = true;
+          lamportClock = Math.max(lamportClock, Number(msg.clock) || 0) + 1;
+          applyingRemote = true;
+          try {
+            for (const op of msg.ops) hooks.applyRemoteOp(op);
+            lastSyncedDoc = hooks?.getCompactDoc ? JSON.parse(JSON.stringify(hooks.getCompactDoc())) : null;
+          } finally { applyingRemote = false; }
           renderRemoteSelections();
         }
         break;
@@ -901,16 +1099,38 @@
   }
 
   function notifyDocChanged() {
-    if (!active || !transport || applyingRemote || role !== 'editor') return;
+    if (!active || applyingRemote || role !== 'editor') return;
     clearTimeout(docSyncTimer);
-    docSyncTimer = setTimeout(broadcastDocNow, 75);
+    docSyncTimer = setTimeout(broadcastOpsOrDoc, 75);
   }
 
-  function broadcastDocNow() {
+  async function broadcastOpsOrDoc() {
+    if (!active || applyingRemote || role !== 'editor' || !hooks?.getCompactDoc) return;
+    const curFull = window.FlowApp?.serializeDocument ? window.FlowApp.serializeDocument() : hooks.getCompactDoc();
+    if (lastSyncedDoc && typeof hooks.applyRemoteOp === 'function') {
+      const ops = computeDocOps(lastSyncedDoc, curFull, ++lamportClock);
+      lastSyncedDoc = JSON.parse(JSON.stringify(curFull));
+      if (ops.length === 0) return;
+      if (!transport) {
+        offlineOpQueue.push(...ops);
+        return;
+      }
+      const signed = await signCollabMessage({ t: 'ops', id: selfId, clock: lamportClock, ops }, editorKey);
+      transport.send(signed);
+      return;
+    }
+    await broadcastDocNow();
+  }
+
+  async function broadcastDocNow() {
     if (!active || !transport || applyingRemote || role !== 'editor' || !hooks?.getCompactDoc) return;
-    const msg = { t: 'doc', doc: hooks.getCompactDoc() };
-    if (transport.kind === 'cloud') { msg.id = selfId; msg.k = editorKey; }
-    transport.send(msg);
+    const compact = hooks.getCompactDoc();
+    lastSyncedDoc = window.FlowApp?.serializeDocument
+      ? JSON.parse(JSON.stringify(window.FlowApp.serializeDocument()))
+      : JSON.parse(JSON.stringify(compact));
+    const baseMsg = { t: 'doc', id: selfId, clock: ++lamportClock, doc: compact };
+    const signed = await signCollabMessage(baseMsg, editorKey);
+    transport.send(signed);
   }
 
   function toggleFollowPeer(peerId) {
@@ -978,7 +1198,7 @@
     if (!collabPopover) return;
     if (force !== false && window.FlowSettings?.isSchoolBlocked?.('collab')) {
       collabPopover.classList.add('hidden');
-      showToast('Collaborazione disattivata dalla Modalità Scuola');
+      hooks?.showToast?.('Collaborazione disattivata dalla Modalità Scuola');
       return;
     }
     const open = force !== undefined ? force : collabPopover.classList.contains('hidden');
@@ -1057,7 +1277,30 @@
           </div>
         </div>
       `}
+      ${isNativeDesktop() ? `
+        <div class="collab-section collab-lan-box">
+          <button type="button" class="tool-btn" id="btn-host-lan" style="width:100%">
+            ${lanServerState.running ? `⏹ Ferma server LAN (${lanServerState.ip}:${lanServerState.port})` : '📡 Ospita in rete locale LAN'}
+          </button>
+          ${lanServerState.running ? `
+            <div class="small-muted" style="margin-top:6px;word-break:break-all">
+              Indirizzo laboratorio: <strong>${escapeHtml(lanServerState.url)}</strong>
+            </div>
+            <div id="collab-lan-qr" style="margin-top:6px;display:flex;justify-content:center"></div>
+          ` : ''}
+        </div>
+      ` : ''}
     `;
+
+    if (lanServerState.running && window.FlowSettings?.renderQrSvg) {
+      const qrBox = collabPopover.querySelector('#collab-lan-qr');
+      if (qrBox) qrBox.innerHTML = window.FlowSettings.renderQrSvg(lanServerState.url, 128);
+    }
+
+    collabPopover.querySelector('#btn-host-lan')?.addEventListener('click', () => {
+      if (lanServerState.running) postDesktopIpc({ cmd: 'stop_lan_server' });
+      else postDesktopIpc({ cmd: 'start_lan_server' });
+    });
 
     collabPopover.querySelector('#collab-pop-close')?.addEventListener('click', () => toggleCollabPopover(false));
 
@@ -1269,6 +1512,24 @@
       });
     }
 
+    window.__onLanServerStatus = (st) => {
+      lanServerState = {
+        running: !!(st && st.running),
+        ip: (st && st.ip) || '',
+        port: Number(st && st.port) || 0,
+        url: (st && st.url) || '',
+      };
+      if (lanServerState.running) {
+        hooks?.showToast?.(`Server LAN attivo su ${lanServerState.ip}:${lanServerState.port}`);
+        if (!active) {
+          joinRoom({ isCreator: true, lanWsBase: `ws://127.0.0.1:${lanServerState.port}` });
+        }
+      } else {
+        hooks?.showToast?.('Server LAN fermato');
+      }
+      renderCollabPopover();
+    };
+
     updatePresenceUI();
   }
 
@@ -1278,6 +1539,9 @@
     joinRoom,
     leaveRoom,
     parseInviteString,
+    signCollabMessage,
+    verifyCollabMessage,
+    computeDocOps,
     isActive: () => active,
     isReadOnly: () => active && role === 'viewer',
     getRole: () => role,
