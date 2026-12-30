@@ -5560,9 +5560,20 @@
   attachDevCppEditor(codePracticeEditor, () => (activeCodeLang === 'python' ? 'python' : 'c'));
   attachDevCppEditor(importCodeInput, () => (importCodeLang?.value === 'python' ? 'python' : 'c'));
 
-  btnResetSkeleton?.addEventListener('click', () => {
+  btnResetSkeleton?.addEventListener('click', async () => {
     const lang = activeCodeLang === 'python' ? 'python' : 'c';
-    state.codeDrafts[lang] = getDefaultSkeleton(lang);
+    const defSkel = getDefaultSkeleton(lang);
+    const cur = state.codeDrafts[lang] || '';
+    if (cur.trim() && cur.trim() !== defSkel.trim()) {
+      const choice = await window.FlowDialog.choose({
+        title: 'Ripristinare il codice iniziale?',
+        message: 'Il codice che hai scritto verrà cancellato e sostituito con il modello iniziale.',
+        options: [{ value: 'yes', label: 'Sì, ripristina codice', danger: true }],
+        cancelText: 'Annulla',
+      });
+      if (choice !== 'yes') return;
+    }
+    state.codeDrafts[lang] = defSkel;
     loadPracticeDraftForLang();
     autosave();
   });
@@ -7389,7 +7400,7 @@
       clearInterval(presentAutoTimer);
       presentAutoTimer = null;
     }
-    if (presentBtnPlay) presentBtnPlay.textContent = '▶ Auto';
+    if (presentBtnPlay) presentBtnPlay.textContent = '▶ Riproduci';
   }
 
   function togglePresentAuto() {
@@ -7682,7 +7693,16 @@
     }
   });
 
-  presentInkClear?.addEventListener('click', () => {
+  presentInkClear?.addEventListener('click', async () => {
+    if (inkStrokes.length > 0) {
+      const choice = await window.FlowDialog.choose({
+        title: 'Pulire tutta la lavagna?',
+        message: 'Tutti i tratti disegnati sulla lavagna verranno cancellati.',
+        options: [{ value: 'yes', label: 'Sì, pulisci lavagna', danger: true }],
+        cancelText: 'Annulla',
+      });
+      if (choice !== 'yes') return;
+    }
     inkStrokes = [];
     inkActiveStroke = null;
     redrawInkCanvas();

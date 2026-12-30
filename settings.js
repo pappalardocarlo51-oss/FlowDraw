@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.9.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -1499,7 +1499,18 @@
 
       const closeRow = document.createElement('div');
       closeRow.className = 'school-actions-row';
-      const closeBtn = makeButton(isIt ? 'Chiudi classe' : 'Close class', () => {
+      const closeBtn = makeButton(isIt ? 'Chiudi classe' : 'Close class', async () => {
+        const choice = await window.FlowDialog.choose({
+          title: isIt ? 'Chiudere la classe?' : 'Close class?',
+          message: isIt
+            ? `Vuoi davvero chiudere la classe "${teacherClass.name}" (${teacherClass.code})?`
+            : `Are you sure you want to close class "${teacherClass.name}" (${teacherClass.code})?`,
+          options: [
+            { value: 'yes', label: isIt ? 'Sì, chiudi classe' : 'Yes, close class', danger: true },
+          ],
+          cancelText: isIt ? 'Annulla' : 'Cancel',
+        });
+        if (choice !== 'yes') return;
         clearInterval(teacherPollTimer);
         saveTeacherClass(null);
         renderSettingsModal(false);
