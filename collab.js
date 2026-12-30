@@ -337,6 +337,10 @@
   }
 
   async function joinRoom(opts = {}) {
+    if (window.FlowSettings?.isSchoolBlocked?.('collab')) {
+      showToast('Collaborazione disattivata dalla Modalità Scuola');
+      return;
+    }
     leaveRoom(true);
 
     roomId = (opts.roomId || randomId(6, true)).replace(/[^a-zA-Z0-9_-]/g, '');
@@ -972,6 +976,11 @@
 
   function toggleCollabPopover(force) {
     if (!collabPopover) return;
+    if (force !== false && window.FlowSettings?.isSchoolBlocked?.('collab')) {
+      collabPopover.classList.add('hidden');
+      showToast('Collaborazione disattivata dalla Modalità Scuola');
+      return;
+    }
     const open = force !== undefined ? force : collabPopover.classList.contains('hidden');
     collabPopover.classList.toggle('hidden', !open);
     if (open) renderCollabPopover();
@@ -1037,7 +1046,7 @@
       ${active ? `
         <button type="button" class="tool-btn primary collab-copy-main" id="btn-copy-active-invite">
           ${linkIcon}
-          <span>Copia invito (${invitePerm === 'editor' ? 'Modifica' : 'Visualizza'})</span>
+          <span>${invitePerm === 'editor' ? 'Copia link di modifica' : 'Copia link di lettura'}</span>
         </button>
       ` : `
         <div class="collab-section collab-join-box">
@@ -1240,9 +1249,14 @@
       };
 
       const cursorMap = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+      let lastResizeCursor = '';
       document.addEventListener('mousemove', (e) => {
         const d = getEdgeDir(e.clientX, e.clientY);
-        document.documentElement.style.cursor = d ? cursorMap[d] : '';
+        const next = d ? cursorMap[d] : '';
+        if (next !== lastResizeCursor) {
+          lastResizeCursor = next;
+          document.documentElement.style.cursor = next;
+        }
       }, { passive: true });
 
       document.addEventListener('mousedown', (e) => {

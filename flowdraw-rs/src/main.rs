@@ -495,19 +495,46 @@ fn find_owner_publish_script() -> Option<PathBuf> {
     None
 }
 
+fn find_school_config_json() -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("flowdraw-school.json"));
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        candidates.push(cwd.join("flowdraw-school.json"));
+    }
+    for p in candidates {
+        if p.is_file() {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                let trimmed = raw.trim();
+                if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() <= 32768 {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn main() -> wry::Result<()> {
     // Keep GPU compositor enabled for native 120/144/240Hz smoothness while trimming unused Chromium services
     #[cfg(target_os = "windows")]
     if env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-extensions --disable-background-networking --disable-sync --disable-translate --disable-component-update --disable-domain-reliability --disable-default-apps --disable-breakpad --disable-crash-reporter --disable-speech-api --disable-logging --no-pings --renderer-process-limit=1 --disk-cache-size=1048576 --media-cache-size=1048576 --js-flags=--max-old-space-size=48 --disable-features=msEdgeSpellcheck,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AutofillServerCommunication,InterestFeedContentSuggestions",
+            "--disable-extensions --disable-background-networking --disable-sync --disable-translate --disable-component-update --disable-domain-reliability --disable-default-apps --disable-breakpad --disable-crash-reporter --disable-speech-api --disable-logging --no-pings --renderer-process-limit=1 --disk-cache-size=1048576 --media-cache-size=1048576 --js-flags=--max-old-space-size=128 --disable-features=msEdgeSpellcheck,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AutofillServerCommunication,InterestFeedContentSuggestions",
         );
     }
 
     let data_root = app_data_root();
     let webview_profile = data_root.join("profile");
     let projects_dir = data_root.join("projects");
+    let school_lock_path = data_root.join("school_lock.json");
+    let school_lock_ipc = school_lock_path.clone();
+    let settings_path = data_root.join("settings.json");
+    let settings_ipc = settings_path.clone();
     let workspace_projects_dir = user_projects_workspace_dir();
     let downloads_dir = user_downloads_dir();
     let _ = fs::create_dir_all(&webview_profile);
@@ -538,6 +565,31 @@ fn main() -> wry::Result<()> {
     let mut hydrate_js = build_projects_hydration_script(&projects_dir);
     if owner_script.is_some() {
         hydrate_js.push_str("window.__isDevOwner=true;");
+    }
+    if let Some(school_json) = find_school_config_json() {
+        hydrate_js.push_str("window.__schoolConfigFile=");
+        hydrate_js.push_str(&school_json);
+        hydrate_js.push(';');
+    }
+    if settings_path.is_file() {
+        if let Ok(raw) = fs::read_to_string(&settings_path) {
+            let trimmed = raw.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() <= 32768 {
+                hydrate_js.push_str("window.__savedSettingsFile=");
+                hydrate_js.push_str(trimmed);
+                hydrate_js.push(';');
+            }
+        }
+    }
+    if school_lock_path.is_file() {
+        if let Ok(raw) = fs::read_to_string(&school_lock_path) {
+            let trimmed = raw.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() <= 16384 {
+                hydrate_js.push_str("window.__schoolLockFile=");
+                hydrate_js.push_str(trimmed);
+                hydrate_js.push(';');
+            }
+        }
     }
 
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
@@ -676,6 +728,32 @@ fn main() -> wry::Result<()> {
                         });
                     }
                 }
+                Some("save_settings") => {
+                    if let Some(cfg_raw) = json_extract_raw(body, "settings") {
+                        if cfg_raw.starts_with('{') && cfg_raw.ends_with('}') && cfg_raw.len() <= 32768 {
+                            let _ = fs::write(&settings_ipc, cfg_raw.as_bytes());
+                        }
+                    }
+                }
+                Some("set_school_lock") => {
+                    if let Some(cfg_raw) = json_extract_raw(body, "config") {
+                        if cfg_raw.starts_with('{') && cfg_raw.ends_with('}') && cfg_raw.len() <= 16384 {
+                            let _ = fs::write(&school_lock_ipc, cfg_raw.as_bytes());
+                        }
+                    }
+                }
+                Some("clear_school_lock") => {
+                    let supplied = json_get_str(body, "pinHash").unwrap_or_default();
+                    let can_clear = if let Ok(existing) = fs::read_to_string(&school_lock_ipc) {
+                        let stored = json_get_str(&existing, "pinHash").unwrap_or_default();
+                        stored.is_empty() || stored == supplied
+                    } else {
+                        true
+                    };
+                    if can_clear {
+                        let _ = fs::remove_file(&school_lock_ipc);
+                    }
+                }
                 Some("win_resize") => {
                     let dir = match json_get_str(body, "dir").as_deref() {
                         Some("n") => Some(ResizeDirection::North),
@@ -786,7 +864,7 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(AppCommand::UpdateError(msg)) => {
                 if let Some(wv) = webview.as_ref() {
-                    let safe = msg.replace('\\', "\\\\").replace('"', "\\\"");
+                    let safe = msg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
                     let _ = wv.evaluate_script(&format!(
                         "if(window.__onUpdateError)window.__onUpdateError(\"{safe}\");"
                     ));
@@ -794,7 +872,7 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(AppCommand::PublishDone(ok, msg)) => {
                 if let Some(wv) = webview.as_ref() {
-                    let safe = msg.replace('\\', "\\\\").replace('"', "\\\"");
+                    let safe = msg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
                     let _ = wv.evaluate_script(&format!(
                         "if(window.__onPublishDone)window.__onPublishDone({ok},\"{safe}\");"
                     ));
@@ -802,8 +880,8 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(AppCommand::FileSaved(full_path, folder_path)) => {
                 if let Some(wv) = webview.as_ref() {
-                    let s1 = full_path.replace('\\', "\\\\").replace('"', "\\\"");
-                    let s2 = folder_path.replace('\\', "\\\\").replace('"', "\\\"");
+                    let s1 = full_path.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
+                    let s2 = folder_path.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
                     let _ = wv.evaluate_script(&format!(
                         "if(window.__onFileSaved)window.__onFileSaved(\"{s1}\",\"{s2}\");"
                     ));

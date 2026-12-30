@@ -1063,11 +1063,13 @@
     return { dist: Math.hypot(pt.x - projX, pt.y - projY), projX, projY };
   }
 
+  const edgeGeomCache = new WeakMap();
+
   function findEdgeAtPoint(pt, excludeEdgeId = null, threshold = 16) {
     let best = null;
     for (const edge of state.edges) {
       if (edge.id === excludeEdgeId) continue;
-      const geom = computeEdgePath(edge);
+      const geom = edgeGeomCache.get(edge) || computeEdgePath(edge);
       if (!geom || !geom.points || geom.points.length < 2) continue;
       for (let i = 0; i < geom.points.length - 1; i++) {
         const res = pointToSegmentDist(pt, geom.points[i], geom.points[i + 1]);
@@ -1471,6 +1473,7 @@
     for (const edge of state.edges) {
       const geom = computeEdgePath(edge);
       if (!geom) continue;
+      edgeGeomCache.set(edge, geom);
 
       const fromNode = nodeMap.get(edge.from);
       const toNode = nodeMap.get(edge.to);
@@ -1690,7 +1693,7 @@
               title: 'Nuova colonna',
               message: 'Inserisci il nome della nuova colonna:',
               defaultValue: `COL${node.columns.length + 1}`,
-              placeholder: 'es. NOTE',
+              placeholder: 'NOTE',
               confirmText: 'Aggiungi',
             });
             if (!colName || !colName.trim()) return;
@@ -2102,9 +2105,9 @@
     for (const n of state.nodes) {
       if (n.type === 'vartable' && Array.isArray(n.rows)) {
         for (const r of n.rows) {
-          const name = String(r.name || '').trim().replace(/\[.*\]$/, '');
+          const name = String(r.nome || r.name || '').trim().replace(/\[.*\]$/, '');
           if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !reserved.has(name.toLowerCase())) {
-            map.set(name, String(r.type || '').trim());
+            map.set(name, String(r.tipo || r.type || '').trim());
           }
         }
       } else if (n.type === 'input' || n.type === 'parallelogram') {
@@ -2619,12 +2622,12 @@
     nodesLayer.querySelector(`.node-group[data-node-id="${nodeId}"]`)?.classList.add('node-editing');
     const placeholders = {
       for: 'init; condizione; passo',
-      diamond: 'condizione...',
-      input: 'variabile (es. N)',
-      output: getVarTriggerChar() ? `es. Risultato: ${getVarTriggerChar()}max` : 'es. "Somma:", somma, "Media:", media',
-      rect: 'istruzione...',
+      diamond: 'condizione…',
+      input: 'Nome variabile',
+      output: getVarTriggerChar() ? `Risultato: ${getVarTriggerChar()}max` : '"Somma:", somma',
+      rect: 'istruzione…',
       oval: 'INIZIO / FINE',
-      note: 'Scrivi una nota...',
+      note: 'Scrivi una nota…',
     };
     inlineEditor.placeholder = placeholders[node.type] || 'Scrivi...';
     inlineEditor.value = node.text || '';
@@ -2807,7 +2810,7 @@
     window.FlowSettings.set('gridStyle', next);
     state.snapToGrid = next !== 'none';
     btnSnap?.classList.toggle('active', state.snapToGrid);
-    const labels = { dots: 'Griglia a puntini', squares: 'Foglio a quadretti (Quaderno)', none: 'Foglio bianco' };
+    const labels = { dots: 'Griglia a puntini', squares: 'Foglio a quadretti', none: 'Foglio bianco' };
     showToast(labels[next]);
   }
 
@@ -3672,6 +3675,7 @@
   // Double-click to edit node text or edge label (use elementFromPoint so pointer capture never breaks it)
   svg.addEventListener('dblclick', (e) => {
     const hitEl = document.elementFromPoint(e.clientX, e.clientY) || e.target;
+    if (window.FlowCollab?.isReadOnly?.()) return;
     const nodeGroup = hitEl.closest ? hitEl.closest('.node-group') : null;
     if (nodeGroup) {
       setSingleSelection(nodeGroup.dataset.nodeId);
@@ -4922,7 +4926,7 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
-      autoLayoutFlowchart();
+      if (!guardReadOnly()) autoLayoutFlowchart();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
@@ -4948,7 +4952,7 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
       e.preventDefault();
-      duplicateSelectedNode();
+      if (!guardReadOnly()) duplicateSelectedNode();
       return;
     }
 
@@ -4965,6 +4969,7 @@
     // Arrow key nudging for selected nodes
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && state.selectedNodeIds.size > 0) {
       e.preventDefault();
+      if (guardReadOnly()) return;
       const step = e.shiftKey ? 2 : (state.snapToGrid ? GRID_SIZE : 8);
       const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
       const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
@@ -4995,7 +5000,7 @@
 
     if (e.key.toLowerCase() === 'r' && state.selectedEdgeId && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      reverseSelectedEdge();
+      if (!guardReadOnly()) reverseSelectedEdge();
       return;
     }
 
@@ -5082,14 +5087,10 @@
         const msgSpan = document.createElement('span');
         msgSpan.textContent = res.error;
         codePaneError.appendChild(msgSpan);
-        if (res.nodeId && getNode(res.nodeId)) {
-          const focusBtn = document.createElement('button');
-          focusBtn.type = 'button';
-          focusBtn.className = 'codegen-error-btn';
-          focusBtn.textContent = 'Vai al blocco';
-          focusBtn.addEventListener('click', () => focusAndSelectNode(res.nodeId));
-          codePaneError.appendChild(focusBtn);
-        }
+        appendSmartErrorFixes(codePaneError, res, () => {
+          updateLiveCodePane();
+          scheduleValidationCheck();
+        });
         codePaneError.classList.remove('hidden');
       }
       codePaneLines.innerHTML = '';
@@ -5205,6 +5206,14 @@
 
   function renderCodePaneMode() {
     if (!codePane || codePane.classList.contains('hidden')) return;
+    const noAuto = !!window.FlowSettings?.isSchoolBlocked?.('codegen');
+    const noPractice = !!window.FlowSettings?.isSchoolBlocked?.('practice');
+    if (noAuto && noPractice) {
+      codePane.classList.add('hidden');
+      return;
+    }
+    if (noAuto && state.codeMode !== 'practice') state.codeMode = 'practice';
+    else if (noPractice && state.codeMode !== 'auto') state.codeMode = 'auto';
     const mode = state.codeMode;
 
     if (!mode) {
@@ -5590,6 +5599,11 @@
 
   function setCodePaneOpen(open) {
     if (!codePane) return;
+    if (open && window.FlowSettings?.isSchoolBlocked?.('codepane')) {
+      codePane.classList.add('hidden');
+      showToast('Pannello codice disattivato dalla classe');
+      return;
+    }
     codePane.classList.toggle('hidden', !open);
     btnCodegen?.classList.toggle('active', open);
     if (open) renderCodePaneMode();
@@ -5690,7 +5704,12 @@
 
   function openImportCodeModal() {
     if (!importCodeModal) return;
-    if (typeof hideHomeView === 'function') hideHomeView();
+    if (window.FlowSettings?.isSchoolBlocked?.('import')) {
+      showToast('Importazione codice disattivata dalla Modalità Scuola');
+      return;
+    }
+    if (guardReadOnly()) return;
+    showEditorView();
     if (importCodeError) importCodeError.classList.add('hidden');
     importCodeModal.classList.remove('hidden');
     setTimeout(() => importCodeInput?.focus(), 0);
@@ -5709,6 +5728,7 @@
   });
 
   btnRunImportCode?.addEventListener('click', () => {
+    if (window.FlowSettings?.isSchoolBlocked?.('import') || guardReadOnly()) return;
     const src = importCodeInput?.value || '';
     const lang = importCodeLang?.value || 'auto';
     const res = window.FlowCodegen.importFromCode(src, lang, 'Flowchart da codice');
@@ -5724,10 +5744,11 @@
     loadDocumentObject(res.doc, true);
     state.codeMode = 'auto';
     state.nodes.forEach((n) => autoResizeNodeForText(n));
-    autoLayoutFlowchart();
     activeCodeLang = res.lang === 'python' ? 'python' : (res.lang === 'javascript' ? 'javascript' : 'c');
     codePaneTabs?.querySelectorAll('.code-tab').forEach((t) => t.classList.toggle('active', t.dataset.lang === activeCodeLang));
     setCodePaneOpen(true);
+    autoLayoutFlowchart();
+    requestAnimationFrame(() => zoomToFit());
     showToast(`Codice ${res.lang.toUpperCase()} convertito in flowchart!`);
   });
 
@@ -6022,7 +6043,7 @@
       if (st.status === 'waiting-input' && st.pendingInput) {
         simInputBar.classList.remove('hidden');
         if (simInputLabel) {
-          simInputLabel.textContent = `Input ${st.pendingInput.target} (${st.pendingInput.varType}):`;
+          simInputLabel.textContent = `Inserisci ${st.pendingInput.target}:`;
         }
         if (simInputField && document.activeElement !== simInputField) {
           simInputField.value = '';
@@ -6069,7 +6090,13 @@
           const tr = document.createElement('tr');
           if (item.changed) tr.className = 'watch-changed';
           const tdN = document.createElement('td');
-          tdN.textContent = item.isConst ? `${item.name} (C)` : item.name;
+          tdN.textContent = item.name;
+          if (item.isConst) {
+            const cTag = document.createElement('span');
+            cTag.className = 'watch-type';
+            cTag.textContent = ' cost.';
+            tdN.appendChild(cTag);
+          }
           const tdT = document.createElement('td');
           tdT.className = 'watch-type';
           tdT.textContent = item.isArray ? `${item.type}[]` : item.type;
@@ -6144,6 +6171,195 @@
     if (state.simActiveNodeId) panToNodeIfOffscreen(state.simActiveNodeId);
   }
 
+  function inferVariableSpec(varName) {
+    const escaped = varName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const reIdx = new RegExp(`\\b${escaped}\\s*\\[`, 'i');
+    const reAssignStr = new RegExp(`\\b${escaped}\\s*(?:=|←)\\s*["']`, 'i');
+    const reAssignBool = new RegExp(`\\b${escaped}\\s*(?:=|←)\\s*(?:true|false|vero|falso)\\b`, 'i');
+    const reAssignFloat = new RegExp(`\\b${escaped}\\s*(?:=|←)\\s*[^;\\n]*(?:\\d+\\.\\d+|\\/)`, 'i');
+    const reIdent = new RegExp(`\\b${escaped}\\b`, 'i');
+    let isArray = false;
+    let tipo = 'int';
+    let inInput = false;
+    let inOutput = false;
+    for (const n of state.nodes) {
+      const txt = String(n.text || '');
+      if (!reIdent.test(txt)) continue;
+      if (reIdx.test(txt)) isArray = true;
+      if (n.type === 'input') inInput = true;
+      if (n.type === 'output') inOutput = true;
+      if (reAssignStr.test(txt)) tipo = 'string';
+      else if (reAssignBool.test(txt) && tipo === 'int') tipo = 'bool';
+      else if (reAssignFloat.test(txt) && tipo === 'int') tipo = 'float';
+    }
+    if (tipo === 'int' && /^(media|avg|perc|percent|prezzo|totale_euro|area|raggio|pi|peso|altezza|temp)/i.test(varName)) {
+      tipo = 'float';
+    }
+    const iol = inInput && inOutput ? 'I/O' : (inInput ? 'I' : (inOutput ? 'O' : 'L'));
+    return { nome: isArray ? `${varName}[10]` : varName, tipo, vc: 'V', iol };
+  }
+
+  function appendSmartErrorFixes(container, res, onAfterFix) {
+    if (!container || !res || !res.error) return;
+    if (window.FlowSettings?.isSchoolBlocked?.('autofix')) {
+      if (res.nodeId && getNode(res.nodeId)) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'error-fix-btn secondary';
+        b.textContent = 'Vai al blocco';
+        b.addEventListener('click', () => focusAndSelectNode(res.nodeId));
+        container.appendChild(b);
+      }
+      return;
+    }
+    const err = String(res.error);
+    const wrap = document.createElement('span');
+    wrap.className = 'error-fix-actions';
+
+    const addBtn = (label, fn, secondary = false) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `error-fix-btn${secondary ? ' secondary' : ''}`;
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        if (!secondary && guardReadOnly()) return;
+        fn();
+      });
+      wrap.appendChild(b);
+    };
+
+    const flowNodes = () => state.nodes.filter((n) => !['vartable', 'note', 'prompt', 'junction'].includes(n.type));
+    const connectIfMissing = (fromId, toId) => {
+      if (!fromId || !toId || fromId === toId) return;
+      if (state.edges.some((e) => e.from === fromId && e.to === toId)) return;
+      state.edges.push(createEdgeData(fromId, 'bottom', toId, 'top'));
+    };
+
+    const undeclMatch = err.match(/Variabile\s+"([^"]+)"\s+non dichiarata/i);
+    if (undeclMatch) {
+      const varName = undeclMatch[1];
+      const spec = inferVariableSpec(varName);
+      addBtn(`+ Dichiara "${spec.nome}" (${spec.tipo})`, () => {
+        let vt = state.nodes.find((n) => n.type === 'vartable');
+        if (!vt) vt = addNode('vartable', 120, 140);
+        if (vt) {
+          if (!Array.isArray(vt.rows)) vt.rows = [];
+          const hasVar = vt.rows.some((r) => String(r.nome || r.name || '').trim().replace(/\[.*\]$/, '').toLowerCase() === varName.toLowerCase());
+          if (!hasVar) {
+            const emptyRow = vt.rows.find((r) => !String(r.nome || r.name || '').trim());
+            if (emptyRow) {
+              emptyRow.nome = spec.nome;
+              emptyRow.tipo = spec.tipo;
+              emptyRow.vc = spec.vc;
+              emptyRow.iol = spec.iol;
+            } else {
+              vt.rows.push(spec);
+            }
+          }
+          pushHistory();
+          render();
+          showToast(`Variabile "${spec.nome}" (${spec.tipo}) aggiunta`);
+          if (onAfterFix) onAfterFix();
+        }
+      });
+    } else if (/manca.*FINE|nessun.*FINE|blocco\s+FINE/i.test(err)) {
+      addBtn('+ Aggiungi e collega FINE', () => {
+        const nodes = flowNodes();
+        const lowest = nodes.reduce((best, n) => (!best || (n.y + n.height) > (best.y + best.height) ? n : best), null);
+        const targetX = lowest ? lowest.x + lowest.width / 2 : 460;
+        const targetY = lowest ? lowest.y + lowest.height + 90 : 460;
+        const fineNode = addNode('oval', targetX, targetY, 'FINE');
+        if (fineNode) {
+          const leaves = nodes.filter((n) => n.id !== fineNode.id && !state.edges.some((e) => e.from === n.id));
+          leaves.forEach((leaf) => connectIfMissing(leaf.id, fineNode.id));
+          pushHistory();
+          render();
+          zoomToFit();
+          if (onAfterFix) onAfterFix();
+        }
+      });
+    } else if (/manca.*INIZIO|nessun.*INIZIO|blocco\s+INIZIO/i.test(err)) {
+      addBtn('+ Aggiungi e collega INIZIO', () => {
+        const nodes = flowNodes();
+        const highest = nodes.reduce((best, n) => (!best || n.y < best.y ? n : best), null);
+        const targetX = highest ? highest.x + highest.width / 2 : 460;
+        const targetY = highest ? Math.max(60, highest.y - 90) : 100;
+        const startNode = addNode('oval', targetX, targetY, 'INIZIO');
+        if (startNode) {
+          if (highest && highest.id !== startNode.id) connectIfMissing(startNode.id, highest.id);
+          pushHistory();
+          render();
+          zoomToFit();
+          if (onAfterFix) onAfterFix();
+        }
+      });
+    } else if (/Tabella Variabili/i.test(err)) {
+      addBtn('+ Crea Tabella Variabili', () => {
+        addNode('vartable', 120, 140);
+        if (onAfterFix) onAfterFix();
+      });
+    } else if (/usa\s*==|assegnamento.*condizione/i.test(err) && res.nodeId && getNode(res.nodeId)) {
+      addBtn('Correggi in ==', () => {
+        const nd = getNode(res.nodeId);
+        if (nd) {
+          nd.text = String(nd.text || '').replace(/(?<![=!<>])=(?!=)/g, '==');
+          pushHistory();
+          render();
+          showToast('Condizione corretta con ==');
+          if (onAfterFix) onAfterFix();
+        }
+      });
+    } else if (/Input.*Output|parallelogramma/i.test(err) && res.nodeId && getNode(res.nodeId)) {
+      addBtn("Imposta Input '", () => {
+        const nd = getNode(res.nodeId);
+        if (nd) { setNodeIoMode(nd, 'input'); if (onAfterFix) onAfterFix(); }
+      });
+      addBtn('Imposta Output °', () => {
+        const nd = getNode(res.nodeId);
+        if (nd) { setNodeIoMode(nd, 'output'); if (onAfterFix) onAfterFix(); }
+      }, true);
+    } else if (/vuoto/i.test(err) && res.nodeId && getNode(res.nodeId)) {
+      addBtn('Scrivi testo', () => {
+        focusAndSelectNode(res.nodeId);
+        openInlineEditor(res.nodeId);
+      });
+    } else if (/non è collegato|nessuna freccia in uscita|non raggiunge FINE/i.test(err) && res.nodeId && getNode(res.nodeId)) {
+      const nd = getNode(res.nodeId);
+      const isStart = nd.type === 'oval' && /^inizio$/i.test(String(nd.text || '').trim());
+      if (isStart) {
+        addBtn('Collega al primo blocco', () => {
+          const candidates = flowNodes().filter((n) => n.id !== nd.id && n.y >= nd.y);
+          const next = candidates.sort((a, b) => a.y - b.y)[0];
+          if (next) {
+            connectIfMissing(nd.id, next.id);
+            pushHistory();
+            render();
+            if (onAfterFix) onAfterFix();
+          } else {
+            focusAndSelectNode(nd.id);
+          }
+        });
+      } else {
+        addBtn('Collega a FINE', () => {
+          let fineNode = state.nodes.find((n) => n.type === 'oval' && /^fine$/i.test(String(n.text || '').trim()));
+          if (!fineNode) fineNode = addNode('oval', nd.x + nd.width / 2, nd.y + nd.height + 90, 'FINE');
+          if (fineNode) {
+            connectIfMissing(nd.id, fineNode.id);
+            pushHistory();
+            render();
+            if (onAfterFix) onAfterFix();
+          }
+        });
+      }
+    }
+
+    if (res.nodeId && getNode(res.nodeId)) {
+      addBtn('Vai al blocco', () => focusAndSelectNode(res.nodeId), true);
+    }
+
+    if (wrap.childNodes.length > 0) container.appendChild(wrap);
+  }
+
   function initSimSession() {
     clearSimTimer();
     simAutoRunning = false;
@@ -6159,46 +6375,9 @@
         const sp = document.createElement('span');
         sp.textContent = res.error;
         simErrorBar.appendChild(sp);
-        if (res.nodeId && getNode(res.nodeId)) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'codegen-error-btn';
-          btn.textContent = 'Vai al blocco';
-          btn.addEventListener('click', () => focusAndSelectNode(res.nodeId));
-          simErrorBar.appendChild(btn);
-        } else if (/FINE/i.test(res.error)) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'codegen-error-btn';
-          btn.textContent = '+ Aggiungi FINE';
-          btn.addEventListener('click', () => {
-            const pos = findSmartSpawnPosition('oval', 460, 460);
-            addNode('oval', pos.x, pos.y, 'FINE');
-            stopSimulator(true);
-            fitToContent();
-          });
-          simErrorBar.appendChild(btn);
-        } else if (/INIZIO/i.test(res.error)) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'codegen-error-btn';
-          btn.textContent = '+ Aggiungi INIZIO';
-          btn.addEventListener('click', () => {
-            addNode('oval', 460, 100, 'INIZIO');
-            stopSimulator(true);
-          });
-          simErrorBar.appendChild(btn);
-        } else if (/Tabella Variabili/i.test(res.error)) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'codegen-error-btn';
-          btn.textContent = '+ Tabella Variabili';
-          btn.addEventListener('click', () => {
-            addNode('vartable', 180, 140);
-            stopSimulator(true);
-          });
-          simErrorBar.appendChild(btn);
-        }
+        appendSmartErrorFixes(simErrorBar, res, () => {
+          initSimSession();
+        });
         simErrorBar.classList.remove('hidden');
       }
       if (simStatusBadge) { simStatusBadge.textContent = 'Errore'; simStatusBadge.className = 'sim-badge error'; }
@@ -6206,7 +6385,13 @@
       if (simBtnPause) simBtnPause.disabled = true;
       if (simBtnStep) simBtnStep.disabled = true;
       if (simInputBar) simInputBar.classList.add('hidden');
-      if (simConsole) simConsole.innerHTML = `<div class="sim-log-err">${res.error}</div>`;
+      if (simConsole) {
+        simConsole.innerHTML = '';
+        const errDiv = document.createElement('div');
+        errDiv.className = 'sim-log-err';
+        errDiv.textContent = res.error;
+        simConsole.appendChild(errDiv);
+      }
       if (simWatch) simWatch.innerHTML = '';
       renderNodes();
       return false;
@@ -6269,6 +6454,10 @@
 
   function openSimulator(autoStart = false) {
     if (!simPanel) return;
+    if (window.FlowSettings?.isSchoolBlocked?.('simulator')) {
+      showToast('Simulatore disattivato dalla classe');
+      return;
+    }
     simPanel.classList.remove('hidden');
     canvasWrapper?.classList.add('sim-open');
     if (initSimSession() && autoStart) {
@@ -7150,7 +7339,7 @@
       lastLog = `Stampa: ${newOutLogs[newOutLogs.length - 1]}`;
     } else if (st.lastBranchResult) {
       const human = formatConditionHuman(st.lastBranchResult.cond, vars);
-      lastLog = `${human} → ${st.lastBranchResult.result ? 'Vero (V)' : 'Falso (F)'}`;
+      lastLog = `${human} → ${st.lastBranchResult.result ? 'Vero' : 'Falso'}`;
     } else if (fnExplanation) {
       lastLog = fnExplanation;
     } else if (changedVar) {
@@ -7229,6 +7418,10 @@
   });
 
   function openPresentationMode() {
+    if (window.FlowSettings?.isSchoolBlocked?.('present')) {
+      showToast('Presentazione disattivata dalla classe');
+      return;
+    }
     const flowNodes = state.nodes.filter((n) => n.type !== 'junction' && n.type !== 'vartable' && n.type !== 'prompt');
     if (flowNodes.length === 0) {
       showToast('Aggiungi almeno un blocco per presentare');
@@ -7281,8 +7474,8 @@
       for (const n of state.nodes) {
         if (n.type === 'vartable' && Array.isArray(n.rows)) {
           for (const r of n.rows) {
-            const name = String(r.name || '').trim();
-            if (name) declaredVars.push({ name, value: r.type || '—', changed: false });
+            const name = String(r.nome || r.name || '').trim();
+            if (name) declaredVars.push({ name, value: r.tipo || r.type || '—', changed: false });
           }
         }
       }
@@ -7596,6 +7789,10 @@
     else if (e.key === 'ArrowRight') { e.preventDefault(); stopPresentAuto(); presentAdvance(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); presentPrev(); }
     else if (e.key === ' ') { e.preventDefault(); togglePresentAuto(); }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); document.getElementById('present-btn-restart')?.click(); }
+    else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); document.getElementById('present-btn-laser')?.click(); }
+    else if ((e.key === 'c' || e.key === 'C') && !window.FlowSettings?.isSchoolBlocked?.('codegen')) { e.preventDefault(); document.getElementById('present-btn-code')?.click(); }
+    else if (e.key === 'v' || e.key === 'V') { e.preventDefault(); document.getElementById('present-btn-vars')?.click(); }
   });
 
   // =========================================================================
@@ -7756,7 +7953,7 @@
 
   statusValidationPill?.addEventListener('click', () => {
     if (state.nodes.length === 0) {
-      showHomeView('templates');
+      showHomeView(window.FlowSettings?.isSchoolBlocked?.('templates') ? 'projects' : 'templates');
       return;
     }
     if (lastValidationIssue) {
@@ -7815,6 +8012,7 @@
     exportMenu.classList.remove('open');
 
     const hitEl = document.elementFromPoint(e.clientX, e.clientY) || e.target;
+    if (window.FlowCollab?.isReadOnly?.()) return;
     const nodeGroup = hitEl.closest ? hitEl.closest('.node-group') : null;
     if (nodeGroup) {
       const nodeId = nodeGroup.dataset.nodeId;
@@ -7831,13 +8029,13 @@
       if (node.type === 'input' || node.type === 'output' || node.type === 'parallelogram') {
         const nextMode = node.type === 'output' ? 'input' : 'output';
         items.push({
-          label: nextMode === 'input' ? "Converti in Input (')" : 'Converti in Output (°)',
+          label: nextMode === 'input' ? "Cambia in Input '" : 'Cambia in Output °',
           kbd: 'T',
           action: () => setNodeIoMode(node, nextMode),
         });
       }
       if (node.type === 'diamond') {
-        items.push({ label: 'Scambia uscite V / F', action: () => btnSwapVf.click() });
+        items.push({ label: 'Inverti Vero / Falso', action: () => btnSwapVf.click() });
       }
       items.push({ label: 'Copia', kbd: 'Ctrl+C', action: copySelection });
       items.push({ label: 'Duplica', kbd: 'Ctrl+D', action: duplicateSelectedNode });
@@ -7877,11 +8075,11 @@
 
     const pt = screenToWorld(e.clientX, e.clientY);
     const items = [
-      { label: '+ Aggiungi Processo', action: () => { const n = addNode('rect', pt.x, pt.y); openInlineEditor(n.id); } },
-      { label: "+ Aggiungi Input '", action: () => { const n = addNode('input', pt.x, pt.y); openInlineEditor(n.id); } },
-      { label: '+ Aggiungi Output °', action: () => { const n = addNode('output', pt.x, pt.y); openInlineEditor(n.id); } },
-      { label: '+ Aggiungi Rombo (If)', action: () => { const n = addNode('diamond', pt.x, pt.y); openInlineEditor(n.id); } },
-      { label: '+ Aggiungi Tab. Variabili', action: () => addNode('vartable', pt.x, pt.y) },
+      { label: '+ Processo', action: () => { const n = addNode('rect', pt.x, pt.y); openInlineEditor(n.id); } },
+      { label: "+ Input '", action: () => { const n = addNode('input', pt.x, pt.y); openInlineEditor(n.id); } },
+      { label: '+ Output °', action: () => { const n = addNode('output', pt.x, pt.y); openInlineEditor(n.id); } },
+      { label: '+ Condizione', action: () => { const n = addNode('diamond', pt.x, pt.y); openInlineEditor(n.id); } },
+      { label: '+ Tabella Variabili', action: () => addNode('vartable', pt.x, pt.y) },
       { divider: true },
     ];
     if (clipboard && clipboard.nodes.length > 0) {
@@ -8045,7 +8243,7 @@
       const name = await window.FlowDialog.prompt({
         title: 'Nuova cartella',
         message: 'Crea la tua prima cartella per organizzare i progetti:',
-        placeholder: 'es. Vettori, Cicli, Esami',
+        placeholder: 'Vettori, Cicli, Esami',
         confirmText: 'Crea e sposta',
       });
       if (!name || !name.trim()) return;
@@ -8060,7 +8258,7 @@
     const curId = homeMeta.projectFolders[proj.docId] || '';
     const opts = homeMeta.folders.map((f) => ({
       value: f.id,
-      label: f.id === curId ? `${f.name} (attuale)` : f.name,
+      label: f.name,
       active: f.id === curId,
     }));
     if (curId) opts.push({ value: '__remove__', label: 'Rimuovi dalla cartella', danger: true });
@@ -8569,6 +8767,7 @@
   });
 
   function showHomeView(tab = 'projects') {
+    if (tab === 'templates' && window.FlowSettings?.isSchoolBlocked?.('templates')) tab = 'projects';
     closeInlineEditor(true);
     closePortQuickMenu();
     closeContextMenu();
@@ -8666,52 +8865,61 @@
   function getCommandEntries() {
     const rect = svg.getBoundingClientRect();
     const center = screenToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const blocked = (f) => !!window.FlowSettings?.isSchoolBlocked?.(f);
+    const isRO = !!window.FlowCollab?.isReadOnly?.();
     const spawn = (type, label) => ({
       title: `Inserisci: ${label}`,
       group: 'Blocchi',
       run: () => {
+        if (guardReadOnly()) return;
         showEditorView();
         const pos = findSmartSpawnPosition(type, center.x, center.y);
         const n = addNode(type, pos.x, pos.y);
         if (type !== 'vartable' && type !== 'connector') openInlineEditor(n.id);
       },
     });
-    return [
-      { title: 'Vai alla Home / Progetti', group: 'Navigazione', run: () => showHomeView('projects') },
-      { title: 'Apri Modelli pronti', group: 'Navigazione', run: () => showHomeView('templates') },
-      { title: 'Esegui / Simula flowchart passo-passo', group: 'Esecuzione', kbd: 'F5', run: () => { showEditorView(); openSimulator(false); } },
-      { title: 'Mostra / Nascondi Codice Live affiancato', group: 'Codice', run: () => { showEditorView(); setCodePaneOpen(codePane?.classList.contains('hidden')); } },
-      { title: 'Importa Codice (C / Python) → Flowchart', group: 'Codice', run: openImportCodeModal },
-      { title: 'Riordina automaticamente (Auto-Layout)', group: 'Layout', kbd: 'Ctrl+Shift+L', run: autoLayoutFlowchart },
-      { title: 'Cambia sfondo: Puntini / Quadretti / Bianco', group: 'Vista', run: cycleGridStyle },
-      { title: 'Mostra / Nascondi Proprietà blocco', group: 'Vista', run: () => document.getElementById('inspector')?.classList.toggle('hidden') },
-      { title: 'Ripeti Questionario iniziale', group: 'Sistema', run: () => window.FlowSettings?.openOnboarding() },
+    const list = [
+      { title: 'Vai alla Home', group: 'Navigazione', run: () => showHomeView('projects') },
+      ...(!blocked('templates') ? [{ title: 'Apri Modelli pronti', group: 'Navigazione', run: () => showHomeView('templates') }] : []),
+      ...(!blocked('simulator') ? [{ title: 'Esegui flowchart', group: 'Esecuzione', kbd: 'F5', run: () => { showEditorView(); openSimulator(false); } }] : []),
+      ...(!blocked('codepane') ? [{ title: 'Mostra o nascondi Codice', group: 'Codice', run: () => { showEditorView(); setCodePaneOpen(codePane?.classList.contains('hidden')); } }] : []),
+      ...(!blocked('import') && !isRO ? [{ title: 'Importa da codice', group: 'Codice', run: openImportCodeModal }] : []),
+      ...(!isRO ? [{ title: 'Riordina blocchi', group: 'Layout', kbd: 'Ctrl+Shift+L', run: autoLayoutFlowchart }] : []),
+      { title: 'Cambia sfondo foglio', group: 'Vista', run: cycleGridStyle },
+      { title: 'Mostra o nascondi Proprietà blocco', group: 'Vista', run: () => document.getElementById('inspector')?.classList.toggle('hidden') },
+      { title: 'Configurazione guidata', group: 'Sistema', run: () => window.FlowSettings?.openOnboarding() },
+      { title: 'Modalità Scuola / Docente', group: 'Sistema', run: () => window.FlowSettings?.openSchoolSettings?.() },
       { title: 'Cambia tema Chiaro / Scuro', group: 'Aspetto', run: () => {
         if (!window.FlowSettings) return;
         const next = window.FlowSettings.resolveTheme() === 'dark' ? 'light' : 'dark';
         window.FlowSettings.set('theme', next);
       } },
-      { title: 'Esporta PNG', group: 'Esporta', run: () => btnExportPng.click() },
-      { title: 'Esporta SVG', group: 'Esporta', run: () => btnExportSvg.click() },
-      { title: 'Esporta Mermaid (.mmd)', group: 'Esporta', run: openMermaidExport },
-      { title: 'Condividi Link & QR Code', group: 'Esporta', run: () => window.FlowSettings?.openShareModal() },
-      { title: 'Stampa / PDF', group: 'Esporta', run: () => btnPrintDiagram?.click() },
-      { title: 'Mostra / Nascondi Minimappa', group: 'Vista', run: () => btnToggleMinimap?.click() },
-      { title: 'Adatta flowchart alla finestra', group: 'Vista', kbd: 'Ctrl+0', run: zoomToFit },
-      { title: 'Apri Raccoglitore di Note', group: 'Note', run: () => window.FlowSettings?.openNotesBinder() },
+      { title: 'Esporta immagine PNG', group: 'Esporta', run: () => btnExportPng.click() },
+      { title: 'Esporta immagine SVG', group: 'Esporta', run: () => btnExportSvg.click() },
+      { title: 'Esporta testo diagramma', group: 'Esporta', run: openMermaidExport },
+      ...(!blocked('share') ? [{ title: 'Condividi Link e QR', group: 'Esporta', run: () => window.FlowSettings?.openShareModal() }] : []),
+      { title: 'Stampa o PDF', group: 'Esporta', run: () => btnPrintDiagram?.click() },
+      { title: 'Mostra o nascondi Mappa', group: 'Vista', run: () => btnToggleMinimap?.click() },
+      { title: 'Adatta alla vista', group: 'Vista', kbd: 'Ctrl+0', run: zoomToFit },
+      { title: 'Apri Note', group: 'Note', run: () => window.FlowSettings?.openNotesBinder() },
       { title: 'Apri Impostazioni', group: 'Sistema', run: () => window.FlowSettings?.openSettingsModal() },
-      { title: 'Salva progetto (.flowdraw)', group: 'File', kbd: 'Ctrl+S', run: saveToFile },
+      { title: 'Salva file', group: 'File', kbd: 'Ctrl+S', run: saveToFile },
       { title: 'Nuovo flowchart vuoto', group: 'File', run: () => createBlankProject(false) },
-      spawn('oval', 'Inizio / Fine (Ovale)'),
-      spawn('rect', 'Processo (Rettangolo)'),
-      spawn('input', "Input (')"),
-      spawn('output', 'Output (°)'),
-      spawn('diamond', 'Rombo (If / While / Do-While)'),
-      spawn('for', 'Ciclo FOR'),
-      spawn('vartable', 'Tabella Variabili'),
-      spawn('connector', 'Connettore'),
-      spawn('note', 'Nota'),
     ];
+    if (!isRO) {
+      list.push(
+        spawn('oval', 'Inizio / Fine'),
+        spawn('rect', 'Processo'),
+        spawn('input', "Input '"),
+        spawn('output', 'Output °'),
+        spawn('diamond', 'Condizione'),
+        spawn('for', 'Ciclo For'),
+        spawn('vartable', 'Tabella Variabili'),
+        spawn('connector', 'Connettore'),
+        spawn('note', 'Nota')
+      );
+    }
+    return list;
   }
 
   function renderCommandPalette() {
@@ -8721,12 +8929,11 @@
     const icons = {
       Navigazione: '🏠', Esecuzione: '▶', Codice: '💻', Layout: '✨',
       Vista: '👁', Aspetto: '🎨', Esporta: '📤', Note: '📝',
-      Sistema: '⚙', File: '📁', 'Aggiungi blocco': '＋',
+      Sistema: '⚙', File: '📁', Blocchi: '＋',
     };
-    // When empty, show curated essential groups first (not an overwhelming wall of blocks)
     cmdFiltered = q
       ? all.filter((c) => `${c.title} ${c.group}`.toLowerCase().includes(q))
-      : all.filter((c) => c.group !== 'Aggiungi blocco');
+      : all.filter((c) => c.group !== 'Blocchi');
     cmdActiveIdx = clamp(cmdActiveIdx, 0, Math.max(0, cmdFiltered.length - 1));
 
     cmdPaletteList.innerHTML = '';
@@ -9039,6 +9246,7 @@
     const checkSvg = '<svg class="cselect-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
     Array.from(sel.options).forEach((opt, idx) => {
+      if (opt.hidden) return;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `cselect-option${idx === sel.selectedIndex ? ' selected' : ''}`;
@@ -9075,6 +9283,7 @@
 
   function upgradeSelect(sel) {
     if (!sel || sel.tagName !== 'SELECT' || cselectMap.has(sel)) return;
+    if (sel.classList.contains('hidden') || sel.getAttribute('aria-hidden') === 'true') return;
     sel.classList.add('cselect-native');
     const trig = document.createElement('button');
     trig.type = 'button';
@@ -9108,7 +9317,7 @@
     const obs = new MutationObserver((mutations) => {
       for (const m of mutations) {
         for (const node of m.addedNodes) {
-          if (node.nodeType !== 1) continue;
+          if (node.nodeType !== 1 || node.namespaceURI === SVG_NS) continue;
           if (node.tagName === 'SELECT') upgradeSelect(node);
           else if (node.querySelectorAll) node.querySelectorAll('select').forEach(upgradeSelect);
         }

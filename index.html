@@ -191,16 +191,6 @@
       </div>
 
       <div class="topbar-center">
-        <button class="tool-btn" id="btn-new" title="Nuovo">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          <span>Nuovo</span>
-        </button>
-
-        <button class="tool-btn" id="btn-open" title="Apri">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span>Apri</span>
-        </button>
-
         <button class="tool-btn primary" id="btn-save" title="Salva">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
           <span>Salva</span>
@@ -213,10 +203,10 @@
 
         <div class="divider-v"></div>
 
-        <button class="tool-btn icon-only" id="btn-undo" title="Annulla" disabled>
+        <button class="tool-btn icon-only" id="btn-undo" title="Annulla" aria-label="Annulla" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
         </button>
-        <button class="tool-btn icon-only" id="btn-redo" title="Ripeti" disabled>
+        <button class="tool-btn icon-only" id="btn-redo" title="Ripeti" aria-label="Ripeti" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
         </button>
 
@@ -227,7 +217,7 @@
           <span>Griglia</span>
         </button>
 
-        <button class="tool-btn" id="btn-auto-layout" title="Riordina">
+        <button class="tool-btn" id="btn-auto-layout" title="Riordina blocchi">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="4" rx="1"/><rect x="3" y="17" width="6" height="4" rx="1"/><rect x="15" y="17" width="6" height="4" rx="1"/><path d="M12 7v4m0 0H6v6m6-6h6v6"/></svg>
           <span>Riordina</span>
         </button>
@@ -250,7 +240,7 @@
           <div id="collab-popover" class="collab-popover hidden" role="dialog" aria-label="Collabora"></div>
         </div>
 
-        <button class="tool-btn" id="btn-present" title="Modalità Presentazione (F11)">
+        <button class="tool-btn" id="btn-present" title="Presenta">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polygon points="10 7 15 10 10 13 10 7" fill="currentColor" stroke="none"/></svg>
           <span>Presenta</span>
         </button>
@@ -265,42 +255,37 @@
           <span>Codice</span>
         </button>
 
-        <button class="tool-btn" id="btn-notes-topbar" title="Note">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>Note</span>
-        </button>
-
         <div class="dropdown">
           <button class="tool-btn" id="btn-export-menu" title="Esporta">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Esporta</span>
           </button>
           <div class="dropdown-menu" id="export-menu">
-            <button id="btn-export-png">Esporta PNG</button>
-            <button id="btn-export-svg">Esporta SVG</button>
-            <button id="btn-export-mermaid">Esporta Mermaid</button>
-            <button id="btn-share-quick">Link / QR Code</button>
-            <button id="btn-print-diagram">Stampa / PDF</button>
+            <button id="btn-export-png">Immagine PNG</button>
+            <button id="btn-export-svg">Immagine SVG</button>
+            <button id="btn-export-mermaid">Testo diagramma</button>
+            <button id="btn-share-quick">Link e QR</button>
+            <button id="btn-print-diagram">Stampa o PDF</button>
           </div>
         </div>
 
         <div class="dropdown">
-          <button class="tool-btn" id="btn-more-menu" title="Altre funzioni">
+          <button class="tool-btn" id="btn-more-menu" title="Altro">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
             <span>Altro</span>
           </button>
           <div class="dropdown-menu" id="more-menu">
+            <button id="btn-new">Nuovo flowchart</button>
+            <button id="btn-open">Apri file</button>
+            <button id="btn-notes-topbar">Note</button>
             <button id="btn-toggle-inspector">Proprietà blocco</button>
             <button id="btn-cycle-grid-style">Cambia sfondo foglio</button>
-            <button id="btn-open-onboarding-menu">Questionario iniziale</button>
+            <button id="btn-cmd-palette">Cerca comandi</button>
+            <button id="btn-open-onboarding-menu">Configurazione guidata</button>
           </div>
         </div>
 
-        <button class="tool-btn icon-only" id="btn-cmd-palette" title="Comandi (Ctrl+K)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        </button>
-
-        <button class="tool-btn icon-only" id="btn-settings" title="Impostazioni">
+        <button class="tool-btn icon-only" id="btn-settings" title="Impostazioni" aria-label="Impostazioni">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
@@ -418,11 +403,11 @@
           <div class="traccia-bar">
             <button type="button" id="btn-toggle-traccia" class="traccia-toggle-btn">
               <span class="traccia-chevron">▸</span>
-              <span id="traccia-title-text">Descrizione / Traccia</span>
+              <span id="traccia-title-text">Traccia</span>
             </button>
           </div>
           <div class="traccia-body">
-            <textarea id="traccia-textarea" rows="3" placeholder="Scrivi qui la descrizione o la traccia dell'algoritmo..."></textarea>
+            <textarea id="traccia-textarea" rows="3" placeholder="Scrivi qui la traccia dell'esercizio…"></textarea>
           </div>
         </section>
 
@@ -498,10 +483,10 @@
           </div>
 
           <div class="sim-controls">
-            <button type="button" class="tool-btn primary" id="sim-btn-play" title="Esegui (F5)">▶ Esegui</button>
+            <button type="button" class="tool-btn primary" id="sim-btn-play" title="Esegui">▶ Esegui</button>
             <button type="button" class="tool-btn" id="sim-btn-pause" title="Pausa" disabled>⏸ Pausa</button>
-            <button type="button" class="tool-btn" id="sim-btn-step" title="Passo (F10)">⏭ Passo</button>
-            <button type="button" class="tool-btn" id="sim-btn-reset" title="Riavvia">↺ Reset</button>
+            <button type="button" class="tool-btn" id="sim-btn-step" title="Passo successivo">⏭ Passo</button>
+            <button type="button" class="tool-btn" id="sim-btn-reset" title="Riavvia">↺ Riavvia</button>
             <label class="sim-speed-wrap" title="Velocità">
               <span>Velocità</span>
               <input type="range" id="sim-speed" min="1" max="10" value="6" />
@@ -539,16 +524,16 @@
             </div>
             <div class="present-top-actions">
               <div class="present-action-group">
-                <button type="button" class="present-icon-btn" id="present-btn-speed" title="Velocità animazione (clicca per cambiare)">1x</button>
-                <button type="button" class="present-icon-btn" id="present-btn-restart" title="Ricomincia da capo (R)">↺</button>
+                <button type="button" class="present-icon-btn" id="present-btn-speed" title="Velocità">1x</button>
+                <button type="button" class="present-icon-btn" id="present-btn-restart" title="Ricomincia">↺</button>
                 <button type="button" class="present-icon-btn" id="present-btn-fit" title="Vista completa">Tutto</button>
               </div>
               <div class="present-action-group">
-                <button type="button" class="present-icon-btn" id="present-btn-laser" title="Lavagna (L)">Lavagna</button>
-                <button type="button" class="present-icon-btn" id="present-btn-code" title="Mostra / Nascondi Codice (C)">Codice</button>
-                <button type="button" class="present-icon-btn" id="present-btn-vars" title="Mostra / Nascondi Variabili (V)">Variabili</button>
+                <button type="button" class="present-icon-btn" id="present-btn-laser" title="Lavagna">Lavagna</button>
+                <button type="button" class="present-icon-btn" id="present-btn-code" title="Codice">Codice</button>
+                <button type="button" class="present-icon-btn" id="present-btn-vars" title="Variabili">Variabili</button>
               </div>
-              <button type="button" class="present-icon-btn danger" id="present-btn-exit" title="Esci (Esc)">Esci</button>
+              <button type="button" class="present-icon-btn danger" id="present-btn-exit" title="Esci">Esci</button>
             </div>
           </div>
 
@@ -617,9 +602,9 @@
                 <button type="submit" class="tool-btn primary">Continua</button>
               </form>
               <div class="present-controls">
-                <button type="button" class="present-nav-btn" id="present-btn-prev" title="Passo precedente (←)">← Indietro</button>
-                <button type="button" class="present-nav-btn" id="present-btn-play" title="Riproduzione automatica (Spazio)">▶ Auto</button>
-                <button type="button" class="present-nav-btn primary" id="present-btn-next" title="Passo successivo (→)">Avanti →</button>
+                <button type="button" class="present-nav-btn" id="present-btn-prev" title="Indietro">← Indietro</button>
+                <button type="button" class="present-nav-btn" id="present-btn-play" title="Riproduci">▶ Riproduci</button>
+                <button type="button" class="present-nav-btn primary" id="present-btn-next" title="Avanti">Avanti →</button>
               </div>
             </div>
           </div>
@@ -628,10 +613,10 @@
         <!-- Floating Bottom-Left Controls -->
         <div class="bottom-left-bar">
           <div class="zoom-controls">
-            <button id="btn-zoom-out" title="Riduci zoom">−</button>
+            <button id="btn-zoom-out" title="Riduci zoom" aria-label="Riduci zoom">−</button>
             <span id="zoom-label">100%</span>
-            <button id="btn-zoom-in" title="Aumenta zoom">+</button>
-            <button id="btn-zoom-fit" title="Adatta (Ctrl+0)">Adatta</button>
+            <button id="btn-zoom-in" title="Aumenta zoom" aria-label="Aumenta zoom">+</button>
+            <button id="btn-zoom-fit" title="Adatta alla vista">Adatta</button>
             <button id="btn-toggle-minimap" title="Mappa">Mappa</button>
           </div>
 
@@ -681,8 +666,8 @@
           <div class="code-pane-tabs" id="code-pane-tabs">
             <button type="button" class="code-tab active" data-lang="c">C</button>
             <button type="button" class="code-tab" data-lang="python">Python</button>
-            <button type="button" class="code-tab auto-only-tab" data-lang="pseudocode">Pseudo</button>
-            <button type="button" class="code-tab auto-only-tab" data-lang="javascript">JS</button>
+            <button type="button" class="code-tab auto-only-tab" data-lang="pseudocode">Pseudocodice</button>
+            <button type="button" class="code-tab auto-only-tab" data-lang="javascript">JavaScript</button>
           </div>
           <div class="code-practice-actions hidden" id="code-practice-actions">
             <button type="button" class="tool-btn icon-only" id="btn-reset-skeleton" title="Ripristina scheletro">↺</button>
@@ -737,11 +722,11 @@
             <label>Allinea selezione</label>
             <div class="align-grid">
               <button class="action-btn" data-align="left" title="Allinea a sinistra">Sinistra</button>
-              <button class="action-btn" data-align="center-x" title="Centra orizzontalmente">Centra X</button>
+              <button class="action-btn" data-align="center-x" title="Centra orizzontalmente">Centra orizz.</button>
               <button class="action-btn" data-align="right" title="Allinea a destra">Destra</button>
               <button class="action-btn" data-align="top" title="Allinea in alto">Alto</button>
-              <button class="action-btn" data-align="center-y" title="Centra verticalmente">Centra Y</button>
-              <button class="action-btn" data-align="dist-v" title="Distribuisci verticalmente">Distr. V</button>
+              <button class="action-btn" data-align="center-y" title="Centra verticalmente">Centra vert.</button>
+              <button class="action-btn" data-align="dist-v" title="Distribuisci verticalmente">Spazia</button>
             </div>
           </div>
           <div class="field">
@@ -767,7 +752,7 @@
         <div id="inspector-node" class="inspector-section hidden">
           <!-- Instant Input/Output Segmented Switch -->
           <div class="field hidden" id="field-io-switch">
-            <label>Tipo I/O</label>
+            <label>Tipo</label>
             <div class="io-segmented">
               <button type="button" class="io-seg-btn" data-io-mode="input">Input '</button>
               <button type="button" class="io-seg-btn" data-io-mode="output">Output °</button>
@@ -795,7 +780,7 @@
           </div>
 
           <div class="field hidden" id="field-diamond-swap">
-            <button class="action-btn" id="btn-swap-vf" title="Scambia V / F">Scambia V / F</button>
+            <button class="action-btn" id="btn-swap-vf" title="Inverti Vero e Falso">Inverti Vero / Falso</button>
           </div>
 
           <div class="field" id="field-prop-text">
@@ -834,11 +819,11 @@
 
           <div class="field-row" id="field-node-typography">
             <div class="field" id="field-prop-font-size">
-              <label for="prop-font-size">Testo (px)</label>
+              <label for="prop-font-size">Dimensione testo</label>
               <input type="number" id="prop-font-size" min="10" max="36" step="1" value="14" />
             </div>
             <div class="field" id="field-prop-stroke-width">
-              <label for="prop-stroke-width">Bordo (px)</label>
+              <label for="prop-stroke-width">Spessore bordo</label>
               <input type="number" id="prop-stroke-width" min="1" max="8" step="0.5" value="2" />
             </div>
           </div>
@@ -864,7 +849,7 @@
         <div id="inspector-edge" class="inspector-section hidden">
           <div class="field">
             <label for="edge-label">Etichetta freccia</label>
-            <input type="text" id="edge-label" placeholder="Es. V, F, Sì, No..." />
+            <input type="text" id="edge-label" placeholder="V, F, Sì, No…" />
           </div>
 
           <div class="field">
@@ -879,7 +864,7 @@
           <div class="field">
             <label for="edge-arrow">Punta freccia</label>
             <select id="edge-arrow">
-              <option value="inherit">Auto</option>
+              <option value="inherit">Automatica</option>
               <option value="show">Mostra</option>
               <option value="hide">Nascondi</option>
             </select>
@@ -951,14 +936,14 @@
   <div id="mermaid-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mermaid-title">
     <div class="modal-card codegen-modal-card">
       <div class="modal-header">
-        <h3 id="mermaid-title">Esporta Mermaid</h3>
+        <h3 id="mermaid-title">Testo diagramma</h3>
         <button class="modal-close" id="btn-close-mermaid" aria-label="Chiudi">&times;</button>
       </div>
       <div class="modal-body">
         <div class="codegen-toolbar">
           <div class="codegen-actions">
             <button class="tool-btn" id="btn-copy-mermaid">Copia</button>
-            <button class="tool-btn primary" id="btn-download-mermaid">Scarica .mmd</button>
+            <button class="tool-btn primary" id="btn-download-mermaid">Scarica</button>
           </div>
         </div>
         <pre class="codegen-pre"><code id="mermaid-output"></code></pre>
@@ -996,7 +981,7 @@
   <div id="notes-binder-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notes-binder-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="notes-binder-title">Raccoglitore di Note</h3>
+        <h3 id="notes-binder-title">Note</h3>
         <button class="modal-close" id="btn-close-notes-binder" aria-label="Chiudi">&times;</button>
       </div>
       <div class="modal-body">
@@ -1026,7 +1011,7 @@
         <div class="share-import-box">
           <label for="share-import-input" class="small-muted">Oppure incolla qui un link FlowDraw ricevuto:</label>
           <div class="share-link-row">
-            <input type="text" id="share-import-input" placeholder="Incolla link #flow2=... per aprirlo" />
+            <input type="text" id="share-import-input" placeholder="Incolla un link FlowDraw…" />
             <button type="button" class="tool-btn" id="btn-import-share-link">Apri</button>
           </div>
         </div>
@@ -1039,7 +1024,7 @@
     <div class="modal-card onboarding-card">
       <div class="onboarding-header">
         <div>
-          <span class="onboarding-step-pill" id="onboarding-step-pill">Passo 1 di 3</span>
+          <span class="onboarding-step-pill" id="onboarding-step-pill">Passo 1 di 4</span>
           <h3 id="onboarding-title">Benvenuto in FlowDraw!</h3>
           <p id="onboarding-subtitle" class="onboarding-subtitle">Personalizziamo l'app in base a quello che stai studiando.</p>
         </div>

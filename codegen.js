@@ -444,8 +444,8 @@
       (n) => (n.type === 'oval' || n.type === 'rounded') && /^(fine|end)$/i.test((n.text || '').trim())
     );
 
-    if (startNodes.length === 0) return makeError('Manca il blocco INIZIO (ovale con testo "INIZIO").', null);
-    if (endNodes.length === 0) return makeError('Manca il blocco FINE (ovale con testo "FINE").', null);
+    if (startNodes.length === 0) return makeError('Manca il blocco INIZIO.', null);
+    if (endNodes.length === 0) return makeError('Manca il blocco FINE.', null);
     const startNode = startNodes[0];
     const endIds = new Set(endNodes.map((n) => n.id));
 
@@ -869,7 +869,7 @@
             stmts.push({ kind: 'stmt', raw: chk.expr, nodeId: curId });
           }
         } else if (rawNode.type === 'parallelogram') {
-          return makeError('Scegli se questo blocco è Input (\') oppure Output (°) dal pannello a destra.', curId);
+          return makeError("Scegli se questo blocco è Input ' oppure Output °.", curId);
         } else {
           return makeError(`Blocco di tipo "${rawNode.type}" non supportato nella generazione codice.`, curId);
         }
