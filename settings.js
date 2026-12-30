@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'

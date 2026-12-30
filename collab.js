@@ -1210,7 +1210,17 @@
         });
       });
 
+      let isWindowMaximized = false;
+      window.__onWindowMaximized = (max) => {
+        isWindowMaximized = !!max;
+        document.documentElement.setAttribute('data-maximized', isWindowMaximized ? 'true' : 'false');
+        if (isWindowMaximized) {
+          document.documentElement.style.cursor = '';
+        }
+      };
+
       const getEdgeDir = (x, y) => {
+        if (isWindowMaximized) return '';
         const m = 5;
         const w = window.innerWidth;
         const h = window.innerHeight;

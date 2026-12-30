@@ -708,6 +708,7 @@ fn main() -> wry::Result<()> {
 
     let mut webview = Some(builder.build(&window)?);
     let mut shown = false;
+    let mut last_maximized = false;
 
     // Safety fallback: ensure window becomes visible even if JS takes longer than expected
     let proxy_fallback = event_loop.create_proxy();
@@ -728,11 +729,32 @@ fn main() -> wry::Result<()> {
                 let _ = webview.take();
                 *control_flow = ControlFlow::Exit;
             }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                let is_max = window.is_maximized();
+                if is_max != last_maximized {
+                    last_maximized = is_max;
+                    if let Some(wv) = webview.as_ref() {
+                        let _ = wv.evaluate_script(&format!(
+                            "if(window.__onWindowMaximized)window.__onWindowMaximized({is_max});"
+                        ));
+                    }
+                }
+            }
             Event::UserEvent(AppCommand::ShowWindow) => {
                 if !shown {
                     shown = true;
                     window.set_visible(true);
                     window.set_focus();
+                    let is_max = window.is_maximized();
+                    last_maximized = is_max;
+                    if let Some(wv) = webview.as_ref() {
+                        let _ = wv.evaluate_script(&format!(
+                            "if(window.__onWindowMaximized)window.__onWindowMaximized({is_max});"
+                        ));
+                    }
                 }
             }
             Event::UserEvent(AppCommand::SetTitle(title)) => {
@@ -745,13 +767,22 @@ fn main() -> wry::Result<()> {
                 window.set_minimized(true);
             }
             Event::UserEvent(AppCommand::Maximize) => {
-                window.set_maximized(!window.is_maximized());
+                let next_max = !window.is_maximized();
+                window.set_maximized(next_max);
+                last_maximized = next_max;
+                if let Some(wv) = webview.as_ref() {
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__onWindowMaximized)window.__onWindowMaximized({next_max});"
+                    ));
+                }
             }
             Event::UserEvent(AppCommand::DragWindow) => {
                 let _ = window.drag_window();
             }
             Event::UserEvent(AppCommand::ResizeWindow(dir)) => {
-                let _ = window.drag_resize_window(dir);
+                if !window.is_maximized() {
+                    let _ = window.drag_resize_window(dir);
+                }
             }
             Event::UserEvent(AppCommand::UpdateError(msg)) => {
                 if let Some(wv) = webview.as_ref() {
