@@ -89,6 +89,12 @@
           stack.push({ ch, lineNo });
         } else if (closing[ch]) {
           if (stack.length === 0 || stack[stack.length - 1].ch !== closing[ch]) {
+            const matchIdx = stack.map((s) => s.ch).lastIndexOf(closing[ch]);
+            if (matchIdx !== -1) {
+              const unclosed = stack[stack.length - 1];
+              diags.push({ line: unclosed.lineNo, severity: 'error', message: `Parentesi '${unclosed.ch}' non chiusa` });
+              return;
+            }
             diags.push({ line: lineNo, severity: 'error', message: `Parentesi '${ch}' non bilanciata` });
             return;
           }

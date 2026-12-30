@@ -104,6 +104,7 @@
           let name = part;
           let isArray = false;
           let size = null;
+          let dims = [];
           let isConst = rawVC === 'C';
           let constVal = null;
 
@@ -114,11 +115,13 @@
           if (matMatch) {
             name = matMatch[1];
             isArray = true;
-            size = `${matMatch[2].trim()}][${matMatch[3].trim()}`;
+            dims = [matMatch[2].trim(), matMatch[3].trim()];
+            size = `${dims[0]}][${dims[1]}`;
           } else if (arrMatch) {
             name = arrMatch[1];
             isArray = true;
-            size = arrMatch[2].trim();
+            dims = [arrMatch[2].trim()];
+            size = dims[0];
           } else if (constMatch) {
             name = constMatch[1];
             isConst = true;
@@ -141,7 +144,7 @@
 
           const key = name.toLowerCase();
           if (!symMap.has(key)) {
-            const sym = { name, type: normType, isArray, size, isConst, constVal, iol: rawIOL, tableId: tbl.id };
+            const sym = { name, type: normType, isArray, size, dims, isConst, constVal, iol: rawIOL, tableId: tbl.id };
             symMap.set(key, sym);
             symList.push(sym);
           }
@@ -1197,7 +1200,11 @@
         hadDecl = true;
       } else if (s.isArray) {
         const zero = s.type === 'FLOAT' ? '0.0' : (s.type === 'BOOL' ? 'False' : (s.type === 'CHAR' || s.type === 'STRING' ? "''" : '0'));
-        out.push(`${s.name} = [${zero}] * ${translateExprToPython(s.size, symMap)}`, s.tableId || null);
+        if (Array.isArray(s.dims) && s.dims.length === 2) {
+          out.push(`${s.name} = [[${zero}] * ${translateExprToPython(s.dims[1], symMap)} for _ in range(${translateExprToPython(s.dims[0], symMap)})]`, s.tableId || null);
+        } else {
+          out.push(`${s.name} = [${zero}] * ${translateExprToPython(s.size, symMap)}`, s.tableId || null);
+        }
         hadDecl = true;
       }
     }
@@ -1349,7 +1356,13 @@
     for (const s of symList) {
       const def = s.type === 'BOOL' ? 'false' : (s.type === 'CHAR' || s.type === 'STRING' ? "''" : '0');
       if (s.isConst && s.constVal !== null) out.push(`const ${s.name} = ${translateExprToJS(s.constVal)};`, s.tableId || null);
-      else if (s.isArray) out.push(`const ${s.name} = new Array(${translateExprToJS(s.size)}).fill(${def});`, s.tableId || null);
+      else if (s.isArray) {
+        if (Array.isArray(s.dims) && s.dims.length === 2) {
+          out.push(`const ${s.name} = Array.from({ length: ${translateExprToJS(s.dims[0])} }, () => new Array(${translateExprToJS(s.dims[1])}).fill(${def}));`, s.tableId || null);
+        } else {
+          out.push(`const ${s.name} = new Array(${translateExprToJS(s.size)}).fill(${def});`, s.tableId || null);
+        }
+      }
       else out.push(`let ${s.name} = ${def};`, s.tableId || null);
     }
     if (symList.length > 0) out.push('');
@@ -1426,9 +1439,7 @@
       const t = safeText(n.text);
       if (n.type === 'oval' || n.type === 'rounded') lines.push(`    ${mid}(["${t}"])`);
       else if (n.type === 'diamond' || n.type === 'while_block' || n.type === 'dowhile_block') lines.push(`    ${mid}{"${t}"}`);
-      else if (n.type === 'input') lines.push(`    ${mid}[/"${t} '"/]`);
-      else if (n.type === 'output') lines.push(`    ${mid}[/"${t} °"/]`);
-      else if (n.type === 'parallelogram') lines.push(`    ${mid}[/"${t}"/]`);
+      else if (n.type === 'input' || n.type === 'output' || n.type === 'parallelogram') lines.push(`    ${mid}[/"${t}"/]`);
       else if (n.type === 'for' || n.type === 'hexagon') lines.push(`    ${mid}{{"${t}"}}`);
       else if (n.type === 'connector' || n.type === 'circle') lines.push(`    ${mid}(("${t}"))`);
       else if (n.type === 'cylinder') lines.push(`    ${mid}[("${t}")]`);
@@ -2408,6 +2419,36 @@
               ? 'javascript'
               : 'python'))
       : lang;
+
+    // Basic syntax validation before parsing so invalid code reports a clear error
+    if (detected === 'c' || detected === 'javascript') {
+      const stripped = src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '');
+      let braceDepth = 0;
+      for (let i = 0; i < stripped.length; i++) {
+        if (stripped[i] === '{') braceDepth++;
+        else if (stripped[i] === '}') {
+          braceDepth--;
+          if (braceDepth < 0) return makeError('Errore di sintassi: parentesi graffa \'}\' in eccesso.');
+        }
+      }
+      if (braceDepth > 0) {
+        return makeError('Errore di sintassi: parentesi graffa \'{\' non chiusa.');
+      }
+    } else if (detected === 'python') {
+      const pyLines = src.split(/\r?\n/);
+      for (let i = 0; i < pyLines.length; i++) {
+        const clean = pyLines[i].replace(/#.*$/, '').trim();
+        if (!clean) continue;
+        if (/^(?:if|elif|while|for)\b/.test(clean) || /^else\b/.test(clean)) {
+          if (!clean.endsWith(':')) {
+            return makeError(`Errore di sintassi Python alla riga ${i + 1}: manca ':' alla fine di "${clean}".`);
+          }
+        }
+      }
+    }
 
     try {
       const ir = detected === 'c'

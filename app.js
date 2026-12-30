@@ -395,6 +395,8 @@
     updateHistoryButtons();
     autosave();
     render();
+    clearTimeout(validationTimer);
+    runValidationCheck();
   }
 
   let autosaveTimer = null;
@@ -1245,17 +1247,19 @@
 
   function updateSelectionUI() {
     syncPrimarySelection();
+    const nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
+    const edgeMap = new Map(state.edges.map((e) => [e.id, e]));
     nodesLayer.querySelectorAll('.node-group').forEach((g) => {
       g.classList.toggle('selected', state.selectedNodeIds.has(g.dataset.nodeId));
     });
     edgesLayer.querySelectorAll('.edge-group').forEach((g) => {
       const edgeId = g.dataset.edgeId;
-      const edge = getEdge(edgeId);
+      const edge = edgeMap.get(edgeId);
       const isSelected = edgeId === state.selectedEdgeId;
       g.classList.toggle('selected', isSelected);
       if (edge) {
-        const fromNode = getNode(edge.from);
-        const toNode = getNode(edge.to);
+        const fromNode = nodeMap.get(edge.from);
+        const toNode = nodeMap.get(edge.to);
         const p1 = fromNode ? getPortCoords(fromNode, edge.fromPort) : { x: 0, y: 0 };
         const p2 = toNode ? getPortCoords(toNode, edge.toPort) : { x: 0, y: 0 };
         const color = isSelected ? '#4f46e5' : (edge.stroke || '#475569');
@@ -1463,12 +1467,13 @@
 
   function renderEdges() {
     edgesLayer.innerHTML = '';
+    const nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
     for (const edge of state.edges) {
       const geom = computeEdgePath(edge);
       if (!geom) continue;
 
-      const fromNode = getNode(edge.from);
-      const toNode = getNode(edge.to);
+      const fromNode = nodeMap.get(edge.from);
+      const toNode = nodeMap.get(edge.to);
       const p1 = getPortCoords(fromNode, edge.fromPort);
       const p2 = getPortCoords(toNode, edge.toPort);
 
@@ -1507,7 +1512,7 @@
       if (edge.label && edge.label.trim() !== '') {
         const labelText = edge.label.trim();
         const lpos = getEdgeLabelPosition(edge, geom);
-        const isVF = (labelText === 'V' || labelText === 'F') && getNode(edge.from)?.type === 'diamond';
+        const isVF = (labelText === 'V' || labelText === 'F') && fromNode?.type === 'diamond';
         const boxW = isVF ? 22 : Math.max(32, labelText.length * 7.6 + 16);
         const boxH = 22;
         const bg = createSvgEl('rect', {
@@ -1634,6 +1639,7 @@
         const card = document.createElement('div');
         card.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
         card.className = 'vartable-card';
+        card.style.height = 'auto';
         card.style.background = vtBg;
         card.style.borderColor = vtBorder;
         card.style.color = vtText;
@@ -1677,10 +1683,16 @@
           addColBtn.textContent = '+ Col';
           addColBtn.title = 'Aggiungi colonna';
           addColBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-          addColBtn.addEventListener('click', (ev) => {
+          addColBtn.addEventListener('click', async (ev) => {
             ev.stopPropagation();
             if (guardReadOnly()) return;
-            const colName = prompt('Nome nuova colonna:', `COL${node.columns.length + 1}`);
+            const colName = await window.FlowDialog.prompt({
+              title: 'Nuova colonna',
+              message: 'Inserisci il nome della nuova colonna:',
+              defaultValue: `COL${node.columns.length + 1}`,
+              placeholder: 'es. NOTE',
+              confirmText: 'Aggiungi',
+            });
             if (!colName || !colName.trim()) return;
             const key = `col_${Date.now().toString(36)}`;
             node.columns.push({ key, label: colName.trim().toUpperCase() });
@@ -1793,6 +1805,11 @@
         fo.appendChild(card);
         g.appendChild(fo);
         nodesLayer.appendChild(g);
+        const exactH = Math.max(76, Math.ceil(card.offsetHeight) + 2);
+        if (exactH > 76 && Math.abs(exactH - node.height) >= 1) {
+          node.height = exactH;
+          fo.setAttribute('height', exactH);
+        }
         continue;
       }
 
@@ -2074,7 +2091,9 @@
 
   // --- Inline @Variable Mention Autocomplete (like AI agent @skills) ---
   function getVarTriggerChar() {
-    return (window.FlowSettings && window.FlowSettings.get().varTriggerChar) || '@';
+    const v = window.FlowSettings && window.FlowSettings.get().varTriggerChar;
+    if (v === 'none') return '';
+    return v || '@';
   }
 
   function collectFlowVariableEntries() {
@@ -2602,7 +2621,7 @@
       for: 'init; condizione; passo',
       diamond: 'condizione...',
       input: 'variabile (es. N)',
-      output: `es. Risultato: ${getVarTriggerChar()}max`,
+      output: getVarTriggerChar() ? `es. Risultato: ${getVarTriggerChar()}max` : 'es. "Somma:", somma, "Media:", media',
       rect: 'istruzione...',
       oval: 'INIZIO / FINE',
       note: 'Scrivi una nota...',
@@ -2693,7 +2712,13 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       closeInlineEditor(true);
-    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (editingTarget && editingTarget.kind === 'edge'))) {
+    } else if (
+      e.key === 'Enter' &&
+      (e.ctrlKey ||
+        e.metaKey ||
+        (editingTarget && editingTarget.kind === 'edge') ||
+        (!e.shiftKey && editingTarget && editingTarget.kind === 'node' && getNode(editingTarget.id)?.type === 'oval'))
+    ) {
       e.preventDefault();
       closeInlineEditor(true);
     }
@@ -5665,6 +5690,7 @@
 
   function openImportCodeModal() {
     if (!importCodeModal) return;
+    if (typeof hideHomeView === 'function') hideHomeView();
     if (importCodeError) importCodeError.classList.add('hidden');
     importCodeModal.classList.remove('hidden');
     setTimeout(() => importCodeInput?.focus(), 0);
@@ -5694,6 +5720,7 @@
       return;
     }
     importCodeModal?.classList.add('hidden');
+    stopSimulator(true);
     loadDocumentObject(res.doc, true);
     state.codeMode = 'auto';
     state.nodes.forEach((n) => autoResizeNodeForText(n));
@@ -6048,7 +6075,48 @@
           tdT.textContent = item.isArray ? `${item.type}[]` : item.type;
           const tdV = document.createElement('td');
           tdV.className = 'watch-val';
-          tdV.textContent = item.initialized ? item.value : '—';
+          if (item.isArray && item.initialized && typeof item.value === 'string' && item.value.trim().startsWith('[')) {
+            const rawStr = item.value.trim();
+            if (rawStr.startsWith('[[')) {
+              // 2D Matrix visual grid
+              const grid = document.createElement('div');
+              grid.className = 'watch-mat-grid';
+              const rowMatches = rawStr.slice(1, -1).match(/\[[^\]]*\]/g) || [];
+              rowMatches.slice(0, 8).forEach((rStr) => {
+                const rowEl = document.createElement('div');
+                rowEl.className = 'watch-mat-row';
+                rStr.slice(1, -1).split(',').map((s) => s.trim()).filter((s) => s !== '').slice(0, 8).forEach((val) => {
+                  const cell = document.createElement('span');
+                  cell.className = 'watch-mat-cell';
+                  cell.textContent = val;
+                  rowEl.appendChild(cell);
+                });
+                grid.appendChild(rowEl);
+              });
+              tdV.appendChild(grid);
+            } else {
+              // 1D Vector indexed strip
+              const strip = document.createElement('div');
+              strip.className = 'watch-arr-strip';
+              const cells = rawStr.slice(1, -1).split(',').map((s) => s.trim()).filter((s) => s !== '');
+              cells.slice(0, 16).forEach((val, idx) => {
+                const cell = document.createElement('span');
+                cell.className = 'watch-arr-cell';
+                cell.innerHTML = `<small>${idx}</small><b></b>`;
+                cell.querySelector('b').textContent = val;
+                strip.appendChild(cell);
+              });
+              if (cells.length > 16) {
+                const more = document.createElement('span');
+                more.className = 'watch-arr-more';
+                more.textContent = `+${cells.length - 16}`;
+                strip.appendChild(more);
+              }
+              tdV.appendChild(strip);
+            }
+          } else {
+            tdV.textContent = item.initialized ? item.value : '—';
+          }
           tr.appendChild(tdN);
           tr.appendChild(tdT);
           tr.appendChild(tdV);
@@ -6106,7 +6174,8 @@
           btn.addEventListener('click', () => {
             const pos = findSmartSpawnPosition('oval', 460, 460);
             addNode('oval', pos.x, pos.y, 'FINE');
-            closeSimulator();
+            stopSimulator(true);
+            fitToContent();
           });
           simErrorBar.appendChild(btn);
         } else if (/INIZIO/i.test(res.error)) {
@@ -6116,7 +6185,7 @@
           btn.textContent = '+ Aggiungi INIZIO';
           btn.addEventListener('click', () => {
             addNode('oval', 460, 100, 'INIZIO');
-            closeSimulator();
+            stopSimulator(true);
           });
           simErrorBar.appendChild(btn);
         } else if (/Tabella Variabili/i.test(res.error)) {
@@ -6126,7 +6195,7 @@
           btn.textContent = '+ Tabella Variabili';
           btn.addEventListener('click', () => {
             addNode('vartable', 180, 140);
-            closeSimulator();
+            stopSimulator(true);
           });
           simErrorBar.appendChild(btn);
         }
@@ -6215,6 +6284,7 @@
     state.simActiveNodeId = null;
     state.simFlashNodeId = null;
     state.simFlashType = null;
+    state.errorNodeId = null;
     if (hidePanel && simPanel) {
       simPanel.classList.add('hidden');
       canvasWrapper?.classList.remove('sim-open');
@@ -6224,6 +6294,12 @@
 
   btnSimulate?.addEventListener('click', () => openSimulator(false));
   btnCloseSim?.addEventListener('click', () => stopSimulator(true));
+  document.getElementById('btn-expand-sim')?.addEventListener('click', (e) => {
+    if (!simPanel) return;
+    const expanded = simPanel.classList.toggle('sim-expanded');
+    e.currentTarget.textContent = expanded ? '⤡' : '⤢';
+    e.currentTarget.title = expanded ? 'Riduci simulatore' : 'Ingrandisci simulatore';
+  });
   simBtnPlay?.addEventListener('click', simPlayAction);
   simBtnPause?.addEventListener('click', simPauseAction);
   simBtnStep?.addEventListener('click', simStepAction);
@@ -7169,6 +7245,7 @@
     presentIdx = 0;
 
     document.body.classList.add('present-mode');
+    if (nodesLayer) nodesLayer.inert = true;
     presentHud?.classList.remove('hidden');
     if (presentDocTitle) presentDocTitle.textContent = state.title || 'FlowDraw';
     syncPresentSpeedUI();
@@ -7241,6 +7318,7 @@
     presentBtnCode?.classList.remove('active');
     if (presentCodeLines) presentCodeLines.innerHTML = '';
     document.body.classList.remove('present-mode');
+    if (nodesLayer) nodesLayer.inert = false;
     presentHud?.classList.add('hidden');
     clearPresentFlowOverlay();
     nodesLayer.querySelectorAll('.node-group').forEach((g) => {
@@ -7962,9 +8040,14 @@
     renderHomeView();
   }
 
-  function assignProjectFolder(proj) {
+  async function assignProjectFolder(proj) {
     if (homeMeta.folders.length === 0) {
-      const name = prompt('Crea la tua prima cartella (es. Vettori, Cicli, Esami):');
+      const name = await window.FlowDialog.prompt({
+        title: 'Nuova cartella',
+        message: 'Crea la tua prima cartella per organizzare i progetti:',
+        placeholder: 'es. Vettori, Cicli, Esami',
+        confirmText: 'Crea e sposta',
+      });
       if (!name || !name.trim()) return;
       const folder = { id: uid('fld'), name: name.trim().slice(0, 28), color: FOLDER_COLORS[0] };
       homeMeta.folders.push(folder);
@@ -7975,17 +8058,26 @@
       return;
     }
     const curId = homeMeta.projectFolders[proj.docId] || '';
-    const choices = homeMeta.folders.map((f, i) => `${i + 1}. ${f.name}${f.id === curId ? ' (attuale)' : ''}`).join('\n');
-    const ans = prompt(`Scegli numero cartella (0 per rimuovere dalla cartella):\n${choices}`, curId ? '0' : '1');
-    if (ans === null) return;
-    const num = parseInt(ans.trim(), 10);
-    if (num === 0) {
+    const opts = homeMeta.folders.map((f) => ({
+      value: f.id,
+      label: f.id === curId ? `${f.name} (attuale)` : f.name,
+      active: f.id === curId,
+    }));
+    if (curId) opts.push({ value: '__remove__', label: 'Rimuovi dalla cartella', danger: true });
+    const chosen = await window.FlowDialog.choose({
+      title: 'Sposta in cartella',
+      message: `Scegli la cartella per "${proj.title || 'Nuovo Flowchart'}":`,
+      options: opts,
+    });
+    if (!chosen) return;
+    if (chosen === '__remove__') {
       delete homeMeta.projectFolders[proj.docId];
       saveHomeMeta();
       renderHomeView();
       showToast('Rimosso dalla cartella');
-    } else if (num >= 1 && num <= homeMeta.folders.length) {
-      const folder = homeMeta.folders[num - 1];
+    } else {
+      const folder = homeMeta.folders.find((f) => f.id === chosen);
+      if (!folder) return;
       homeMeta.projectFolders[proj.docId] = folder.id;
       saveHomeMeta();
       renderHomeView();
@@ -7993,8 +8085,14 @@
     }
   }
 
-  function renameLibraryProject(proj) {
-    const next = prompt('Nuovo nome del progetto:', proj.title || 'Nuovo Flowchart');
+  async function renameLibraryProject(proj) {
+    const next = await window.FlowDialog.prompt({
+      title: 'Rinomina progetto',
+      message: 'Inserisci il nuovo nome del progetto:',
+      defaultValue: proj.title || 'Nuovo Flowchart',
+      placeholder: 'Nome progetto',
+      confirmText: 'Salva',
+    });
     if (!next || !next.trim()) return;
     const trimmed = next.trim().slice(0, 80);
     const list = getLibrary();
@@ -8432,8 +8530,13 @@
   }
 
   // Wire new Home controls (Folders, Sort, Grid/List, See All Templates)
-  document.getElementById('btn-new-folder')?.addEventListener('click', () => {
-    const name = prompt('Nome nuova cartella (es. Vettori, Cicli, Esami):');
+  document.getElementById('btn-new-folder')?.addEventListener('click', async () => {
+    const name = await window.FlowDialog.prompt({
+      title: 'Nuova cartella',
+      message: 'Dai un nome alla nuova cartella:',
+      placeholder: 'es. Vettori, Cicli, Esami',
+      confirmText: 'Crea cartella',
+    });
     if (!name || !name.trim()) return;
     const color = FOLDER_COLORS[homeMeta.folders.length % FOLDER_COLORS.length];
     const fld = { id: uid('fld'), name: name.trim().slice(0, 28), color };

@@ -2,7 +2,7 @@
   'use strict';
 
   const SETTINGS_KEY = 'flowdraw_settings_v1';
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
 
   const DEFAULT_SETTINGS = {
     theme: 'light',            // 'light' | 'dark' | 'system'
@@ -1028,6 +1028,7 @@
               ['$', '$  (es. $max)'],
               ['/', '/  (es. /max)'],
               ['#', '#  (es. #max)'],
+              ['none', 'Normale (es. "Somma:", somma)'],
             ], settings.varTriggerChar || '@', (v) => {
               settings.varTriggerChar = v; saveSettings(); applyVisualSettings();
             }),
@@ -1147,12 +1148,23 @@
             title: 'Pubblica nuova versione',
             desc: 'Compila e carica la nuova Release su GitHub (solo sul tuo PC)',
             control: (() => {
-              const btn = makeButton('Pubblica', () => {
+              const btn = makeButton('Pubblica', async () => {
                 const parts = APP_VERSION.split('.').map((n) => parseInt(n, 10) || 0);
                 const suggested = `${parts[0]}.${parts[1] + 1}.0`;
-                const ver = prompt('Numero nuova versione (es. 1.1.0):', suggested);
+                const ver = await window.FlowDialog.prompt({
+                  title: 'Pubblica nuova versione',
+                  message: 'Inserisci il numero della nuova versione (es. 1.1.0):',
+                  defaultValue: suggested,
+                  placeholder: '1.1.0',
+                  confirmText: 'Avanti',
+                });
                 if (!ver || !/^\d+\.\d+\.\d+$/.test(ver.trim())) return;
-                const notes = prompt('Note della release (opzionale):', `Aggiornamento FlowDraw v${ver.trim()}`) || `Aggiornamento FlowDraw v${ver.trim()}`;
+                const notes = (await window.FlowDialog.prompt({
+                  title: `Note Release v${ver.trim()}`,
+                  message: 'Descrivi brevemente le novità (opzionale):',
+                  defaultValue: `Aggiornamento FlowDraw v${ver.trim()}`,
+                  confirmText: 'Pubblica',
+                })) || `Aggiornamento FlowDraw v${ver.trim()}`;
                 btn.disabled = true;
                 btn.textContent = 'Pubblicazione...';
                 window.__onPublishDone = (ok, msg) => {
@@ -1649,7 +1661,7 @@
     const dots = document.getElementById('onboarding-dots');
     if (!body) return;
 
-    const total = 3;
+    const total = 4;
     if (pill) pill.textContent = `Passo ${onboardingStep + 1} di ${total}`;
     if (btnPrev) btnPrev.style.visibility = onboardingStep === 0 ? 'hidden' : 'visible';
     if (btnNext) btnNext.textContent = onboardingStep === total - 1 ? 'Inizia a usare FlowDraw ✓' : 'Avanti →';
@@ -1666,7 +1678,7 @@
         ? `a = int(input())\nb = int(input())\nsomma = a + b\nprint("Risultato:", somma)`
         : lang === 'pseudocode'
           ? `INIZIO\n  LEGGI a, b\n  somma ← a + b\n  SCRIVI somma\nFINE`
-          : `#include <stdio.h>\n\n${cStyle === 'void' ? 'int main(void)' : 'int main()'} {\n    int a, b, somma;\n    scanf("%d", &a);\n    somma = a + b;\n    printf("%d\\n", somma);\n    return 0;\n}`;
+          : `#include <stdio.h>\n\n${cStyle === 'void' ? 'int main(void)' : 'int main()'} {\n    int a, b, somma;\n    scanf("%d %d", &a, &b);\n    somma = a + b;\n    printf("%d\\n", somma);\n    return 0;\n}`;
 
       body.innerHTML = `
         <div class="onboarding-choices">
@@ -1715,6 +1727,46 @@
         });
       });
     } else if (onboardingStep === 1) {
+      if (title) title.textContent = 'Come scrivi le variabili in Output?';
+      if (subtitle) subtitle.textContent = 'Scegli se richiamarle con un simbolo (es. @max) oppure scriverle in modo classico.';
+      const vt = settings.varTriggerChar || '@';
+      const ioPreview = vt === 'none'
+        ? `"Somma:", somma, "Media:", media`
+        : `Somma: ${vt}somma  Media: ${vt}media`;
+      body.innerHTML = `
+        <div class="onboarding-choices">
+          <div class="onboarding-opt-group">
+            <button type="button" class="onboarding-opt${vt === '@' ? ' active' : ''}" data-ob-vartrig="@">
+              <strong>Con chiocciola @ (Consigliato)</strong>
+              <span>Es. Risultato: @max — rapido con autocompletamento.</span>
+            </button>
+            <button type="button" class="onboarding-opt${vt === 'none' ? ' active' : ''}" data-ob-vartrig="none">
+              <strong>Normale (Classico)</strong>
+              <span>Es. "Somma:", somma, "Media:", media — senza simboli speciali.</span>
+            </button>
+          </div>
+          <div class="onboarding-choice-label">Altri simboli disponibili</div>
+          <div class="onboarding-opt-row">
+            <button type="button" class="onboarding-opt${vt === '$' ? ' active' : ''}" data-ob-vartrig="$"><strong>$</strong><span>es. $max</span></button>
+            <button type="button" class="onboarding-opt${vt === '/' ? ' active' : ''}" data-ob-vartrig="/"><strong>/</strong><span>es. /max</span></button>
+            <button type="button" class="onboarding-opt${vt === '#' ? ' active' : ''}" data-ob-vartrig="#"><strong>#</strong><span>es. #max</span></button>
+          </div>
+        </div>
+        <div class="onboarding-preview-box">
+          <div class="onboarding-preview-caption">Anteprima blocco Output</div>
+          <pre class="onboarding-code-preview"></pre>
+        </div>`;
+      body.querySelector('.onboarding-code-preview').textContent = ioPreview;
+
+      body.querySelectorAll('[data-ob-vartrig]').forEach((b) => {
+        b.addEventListener('click', () => {
+          settings.varTriggerChar = b.dataset.obVartrig;
+          saveSettings();
+          applyVisualSettings();
+          renderOnboardingStep();
+        });
+      });
+    } else if (onboardingStep === 2) {
       if (title) title.textContent = 'Come preferisci le frecce?';
       if (subtitle) subtitle.textContent = 'Guarda l\'anteprima animata a destra per vedere subito cosa cambia.';
       const am = settings.defaultArrowMode || 'auto';
@@ -1819,7 +1871,7 @@
     if (btnNext && !btnNext.dataset.bound) {
       btnNext.dataset.bound = '1';
       btnNext.addEventListener('click', () => {
-        if (onboardingStep < 2) { onboardingStep++; renderOnboardingStep(); }
+        if (onboardingStep < 3) { onboardingStep++; renderOnboardingStep(); }
         else { closeOnboarding(); if (hooks.showToast) hooks.showToast('Preferenze salvate! Puoi rifare il questionario dalle Impostazioni.'); }
       });
     }
@@ -1828,6 +1880,116 @@
       btnSkip.addEventListener('click', closeOnboarding);
     }
   }
+
+  // =========================================================================
+  // CUSTOM FLOWDRAW DIALOGS (Replaces all native browser prompt/confirm/alert)
+  // =========================================================================
+  function createDialogOverlay() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-backdrop flow-dialog-overlay';
+    overlay.style.zIndex = '500';
+    return overlay;
+  }
+
+  function flowPrompt({ title = 'Inserisci valore', message = '', placeholder = '', defaultValue = '', confirmText = 'Conferma', cancelText = 'Annulla' } = {}) {
+    return new Promise((resolve) => {
+      const overlay = createDialogOverlay();
+      const card = document.createElement('div');
+      card.className = 'modal-card flow-dialog-card';
+      card.innerHTML = `
+        <div class="modal-header">
+          <h3 class="flow-dialog-title"></h3>
+          <button type="button" class="modal-close" aria-label="Chiudi">&times;</button>
+        </div>
+        <form class="flow-dialog-form">
+          <p class="flow-dialog-msg"></p>
+          <input type="text" class="flow-dialog-input" autocomplete="off" />
+          <div class="flow-dialog-actions">
+            <button type="button" class="tool-btn flow-dialog-cancel"></button>
+            <button type="submit" class="tool-btn primary flow-dialog-ok"></button>
+          </div>
+        </form>`;
+      card.querySelector('.flow-dialog-title').textContent = title;
+      const msgEl = card.querySelector('.flow-dialog-msg');
+      if (message) msgEl.textContent = message;
+      else msgEl.style.display = 'none';
+      const inp = card.querySelector('.flow-dialog-input');
+      inp.placeholder = placeholder;
+      inp.value = defaultValue;
+      card.querySelector('.flow-dialog-cancel').textContent = cancelText;
+      card.querySelector('.flow-dialog-ok').textContent = confirmText;
+
+      const finish = (val) => {
+        document.removeEventListener('keydown', onKey);
+        overlay.remove();
+        resolve(val);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); finish(null); } };
+      document.addEventListener('keydown', onKey);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
+      card.querySelector('.modal-close').addEventListener('click', () => finish(null));
+      card.querySelector('.flow-dialog-cancel').addEventListener('click', () => finish(null));
+      card.querySelector('.flow-dialog-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        finish(inp.value);
+      });
+
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+      setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    });
+  }
+
+  function flowChoose({ title = 'Scegli opzione', message = '', options = [], cancelText = 'Annulla' } = {}) {
+    return new Promise((resolve) => {
+      const overlay = createDialogOverlay();
+      const card = document.createElement('div');
+      card.className = 'modal-card flow-dialog-card';
+      card.innerHTML = `
+        <div class="modal-header">
+          <h3 class="flow-dialog-title"></h3>
+          <button type="button" class="modal-close" aria-label="Chiudi">&times;</button>
+        </div>
+        <div class="flow-dialog-body">
+          <p class="flow-dialog-msg"></p>
+          <div class="flow-dialog-choices"></div>
+          <div class="flow-dialog-actions">
+            <button type="button" class="tool-btn flow-dialog-cancel"></button>
+          </div>
+        </div>`;
+      card.querySelector('.flow-dialog-title').textContent = title;
+      const msgEl = card.querySelector('.flow-dialog-msg');
+      if (message) msgEl.textContent = message;
+      else msgEl.style.display = 'none';
+      card.querySelector('.flow-dialog-cancel').textContent = cancelText;
+
+      const finish = (val) => {
+        document.removeEventListener('keydown', onKey);
+        overlay.remove();
+        resolve(val);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); finish(null); } };
+      document.addEventListener('keydown', onKey);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
+      card.querySelector('.modal-close').addEventListener('click', () => finish(null));
+      card.querySelector('.flow-dialog-cancel').addEventListener('click', () => finish(null));
+
+      const list = card.querySelector('.flow-dialog-choices');
+      options.forEach((opt) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `flow-dialog-choice${opt.active ? ' active' : ''}${opt.danger ? ' danger' : ''}`;
+        b.textContent = opt.label;
+        b.addEventListener('click', () => finish(opt.value));
+        list.appendChild(b);
+      });
+
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+    });
+  }
+
+  window.FlowDialog = { prompt: flowPrompt, choose: flowChoose };
 
   window.FlowSettings = {
     init,

@@ -483,15 +483,18 @@
         <!-- Right-Click Context Menu -->
         <div id="context-menu" class="context-menu hidden" role="menu"></div>
 
-        <!-- Floating Live Simulator / Debugger Panel -->
-        <section id="sim-panel" class="sim-panel hidden" aria-label="Simulatore e Debugger">
+        <!-- Floating Live Simulator Panel -->
+        <section id="sim-panel" class="sim-panel hidden" aria-label="Simulatore">
           <div class="sim-header">
             <div class="sim-header-left">
-              <span class="sim-title">Simulatore &amp; Debugger</span>
+              <span class="sim-title">Simulatore</span>
               <span id="sim-status-badge" class="sim-badge ready">Pronto</span>
               <span id="sim-steps-label" class="sim-steps">0 passi</span>
             </div>
-            <button type="button" id="btn-close-sim" class="modal-close" aria-label="Chiudi">&times;</button>
+            <div class="sim-header-actions">
+              <button type="button" id="btn-expand-sim" class="modal-close sim-expand-btn" title="Ingrandisci simulatore" aria-label="Ingrandisci simulatore">&#x2922;</button>
+              <button type="button" id="btn-close-sim" class="modal-close" aria-label="Chiudi">&times;</button>
+            </div>
           </div>
 
           <div class="sim-controls">
